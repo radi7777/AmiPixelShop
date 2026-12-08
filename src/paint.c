@@ -47,7 +47,7 @@ static LONG cl_ox, cl_oy;
 static LONG s_ox, s_oy;          /* Quellversatz des laufenden Strichs */
 static BOOL s_heal_src;          /* Reparatur-Pinsel mit Quelle (statt Spot) */
 static BOOL hc_sel;              /* heal_cov: Auswahl statt Strich (Ausbessern) */
-LONG heal_mode;                  /* 0 Spot, 1 Reparatur-Pinsel, 2 Ausbessern */
+LONG heal_mode;                  /* 0 Spot, 1 Reparatur-Pinsel, 2 Ausbessern, 3 Rote Augen */
 static BOOL hs_set, hs_off_set;
 static float hs_sx, hs_sy;
 static LONG hs_ox, hs_oy;

@@ -548,6 +548,8 @@ void tool_gradient(float x0, float y0, float x1, float y1);
 extern LONG merase_tol, merase_opacity;
 extern BOOL merase_contig, merase_aa;
 void tool_magic_erase(LONG x, LONG y);
+extern LONG redeye_pupil, redeye_darken;
+void tool_red_eye(LONG x, LONG y);
 extern AdjInfo *adj_curves_target;
 
 /* filter.c: Korrekturebenen */

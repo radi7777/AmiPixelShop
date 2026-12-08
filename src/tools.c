@@ -194,6 +194,114 @@ void tool_bucket(LONG x, LONG y)
     FreeVec(m);
 }
 
+/* ---- Rote Augen: Klick in die Pupille. Vom roetesten Pixel in der Naehe
+ * aus werden zusammenhaengende rote Pixel gesucht (Pupillengroesse =
+ * wie weit die Roete abnehmen darf), dann Rot durch das Mittel aus Gruen
+ * und Blau ersetzt und abgedunkelt ---- */
+
+LONG redeye_pupil = 50, redeye_darken = 50;
+
+static LONG re_score(ULONG p)               /* Roete 0..510; nur wenn Rot ueberwiegt */
+{
+    LONG r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+    if (!(p >> 24) || r <= g || r <= b)
+        return 0;
+    return 2 * r - g - b;
+}
+
+static ULONG re_get(LONG x, LONG y)
+{
+    Tile *t = doc_target()[(y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT)];
+    return t ? t->px[((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)] : 0;
+}
+
+static ULONG re_src(LONG x, LONG y)
+{
+    ULONG p = re_get(x, y);
+    LONG g = (p >> 8) & 0xFF, b = p & 0xFF, r = (g + b) / 2;
+    LONG f = 256 - redeye_darken * 180 / 100;     /* 100 %: auf 30 % */
+    return (p & 0xFF000000) | ((ULONG)(r * f >> 8) << 16) | ((ULONG)(g * f >> 8) << 8) | (ULONG)(b * f >> 8);
+}
+
+#define RE_SEARCH 12            /* Umkreis um den Klick fuer den Startpunkt */
+#define RE_BOX    200           /* hoechstens so weit vom Klick */
+
+void tool_red_eye(LONG cx, LONG cy)
+{
+    LONG x, y, sx = -1, sy = -1, best = 0, thr, lo, bx0, by0, bx1, by1, sp = 0;
+    LONG mx0, my0, mx1, my1;
+    UBYTE *m;
+    LONG *stack;
+    if (cx < 0 || cy < 0 || cx >= doc->w || cy >= doc->h)
+        return;
+    if (doc_target_is_mask()) {
+        status_message("Red Eye works on pixels, not on a mask");
+        return;
+    }
+    doc_rasterize_text(doc->layers[doc->active]);
+    for (y = cy - RE_SEARCH; y <= cy + RE_SEARCH; y++)
+        for (x = cx - RE_SEARCH; x <= cx + RE_SEARCH; x++) {
+            LONG s;
+            if (x < 0 || y < 0 || x >= doc->w || y >= doc->h)
+                continue;
+            if ((s = re_score(re_get(x, y))) > best) {
+                best = s;
+                sx = x;
+                sy = y;
+            }
+        }
+    if (best < 60) {
+        status_message("No red eye found - click into the red pupil");
+        return;
+    }
+    /* Schwelle: kleine Pupille = nur das sehr Rote, grosse = auch Randbereiche */
+    thr = best * (90 - redeye_pupil * 70 / 100) / 100;
+    lo = thr * 3 / 4;
+    bx0 = cx - RE_BOX < 0 ? 0 : cx - RE_BOX;
+    by0 = cy - RE_BOX < 0 ? 0 : cy - RE_BOX;
+    bx1 = cx + RE_BOX + 1 > doc->w ? doc->w : cx + RE_BOX + 1;
+    by1 = cy + RE_BOX + 1 > doc->h ? doc->h : cy + RE_BOX + 1;
+    m = AllocVec(doc->w * doc->h, MEMF_ANY | MEMF_CLEAR);
+    stack = AllocVec((bx1 - bx0) * (by1 - by0) * 2 * sizeof(LONG), MEMF_ANY);
+    if (!m || !stack) {
+        if (m) FreeVec(m);
+        if (stack) FreeVec(stack);
+        status_message("Not enough memory");
+        return;
+    }
+    /* Fuellen (4er-Nachbarschaft); Gewicht weich zwischen lo und thr */
+    mx0 = mx1 = sx;
+    my0 = my1 = sy;
+    m[sy * doc->w + sx] = 255;
+    stack[sp++] = sx;
+    stack[sp++] = sy;
+    while (sp) {
+        LONG py = stack[--sp], px = stack[--sp], k;
+        static const BYTE ddx[4] = { 1, -1, 0, 0 }, ddy[4] = { 0, 0, 1, -1 };
+        for (k = 0; k < 4; k++) {
+            LONG nx = px + ddx[k], ny = py + ddy[k], s, w;
+            if (nx < bx0 || ny < by0 || nx >= bx1 || ny >= by1 || m[ny * doc->w + nx])
+                continue;
+            s = re_score(re_get(nx, ny));
+            if (s <= lo)
+                continue;
+            w = s >= thr ? 255 : 255 * (s - lo) / (thr - lo);
+            m[ny * doc->w + nx] = (UBYTE)(w ? w : 1);
+            if (nx < mx0) mx0 = nx;
+            if (nx > mx1) mx1 = nx;
+            if (ny < my0) my0 = ny;
+            if (ny > my1) my1 = ny;
+            if (s >= thr) {         /* nur ueber kraeftig rote Pixel weiter */
+                stack[sp++] = nx;
+                stack[sp++] = ny;
+            }
+        }
+    }
+    FreeVec(stack);
+    paint_area("Red Eye", mx0, my0, mx1 + 1, my1 + 1, m, re_src, 255);
+    FreeVec(m);
+}
+
 /* ---- Magischer Radiergummi: aehnliche Farben transparent machen ---- */
 
 LONG merase_tol = 32, merase_opacity = 100;

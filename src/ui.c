@@ -278,6 +278,8 @@ static Slider sl_metol = { "Tolerance:", &merase_tol, 0, 255, "", FALSE, nop_cha
 static Slider sl_meopac = { "Opacity:", &merase_opacity, 1, 100, "%", FALSE, nop_changed };
 static Slider sl_bgtol = { "Tolerance:", &bgerase_tol, 0, 100, "%", FALSE, nop_changed };
 static Slider sl_crtol = { "Tolerance:", &crep_tol, 0, 100, "%", FALSE, nop_changed };
+static Slider sl_repupil = { "Pupil Size:", &redeye_pupil, 1, 100, "%", FALSE, nop_changed };
+static Slider sl_redark = { "Darken Amount:", &redeye_darken, 1, 100, "%", FALSE, nop_changed };
 static Slider sl_sradius = { "Radius:", &shape_radius, 0, 500, "px", FALSE, nop_changed };
 static Slider sl_ssides = { "Sides:", &shape_sides, 3, 64, "", FALSE, nop_changed };
 /* Formen in der Optionsleiste (Reihenfolge wie Photoshop) */
@@ -864,16 +866,26 @@ void ui_draw_options(void)
     case T_HISTBRUSH:
     case T_HEAL:
         if (tool == T_HEAL) {
-            static const char *hm[3] = { "Spot", "Healing", "Patch" };
+            static const char *hm[4] = { "Spot", "Healing", "Patch", "Red Eye" };
+            if (heal_mode == 3) {
+                brush_bx = -1000;
+                x = button_group(x, y, hm, 4, 0, heal_mode) + 16;
+                opt_sliders[n_opt_sliders++] = &sl_repupil;
+                opt_sliders[n_opt_sliders++] = &sl_redark;
+                for (i = 0; i < n_opt_sliders; i++)
+                    x = slider_draw(opt_sliders[i], x, ty) + 14;
+                text(x + 4, ty, "Click into a red pupil", COL_DIM);
+                break;
+            }
             if (heal_mode == 2) {
                 brush_bx = -1000;
-                x = button_group(x, y, hm, 3, 0, heal_mode) + 16;
+                x = button_group(x, y, hm, 4, 0, heal_mode) + 16;
                 text(x, ty, doc && doc->hassel ? "Drag the selection onto a clean area - the selection is repaired from there" :
                      "Select the area to repair first (any selection tool), then drag it onto a clean area", COL_DIM);
                 break;
             }
             x = brush_button(x, y) + 12;
-            x = button_group(x, y, hm, 3, 0, heal_mode) + 16;
+            x = button_group(x, y, hm, 4, 0, heal_mode) + 16;
             if (heal_mode == 1) {
                 chk_x[0] = x;
                 x = checkbox(x, y, "Aligned", clone_aligned);
@@ -3241,7 +3253,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 return TRUE;
             }
         if (tool == T_HEAL)
-            for (i = 0; i < 3; i++)
+            for (i = 0; i < 4; i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && !(x >= brush_bx && x < brush_bx + 70)) {
                     heal_mode = i;
                     ui_draw_options();
@@ -3426,7 +3438,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
             clone_aligned = !clone_aligned;
             ui_draw_options();
         }
-        if (tool == T_HEAL && heal_mode != 2 && x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
+        if (tool == T_HEAL && heal_mode < 2 && x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
             if (heal_mode == 1)
                 clone_aligned = !clone_aligned;
             else

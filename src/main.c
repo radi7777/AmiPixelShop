@@ -93,7 +93,7 @@ static BOOL in_canvas(LONG x, LONG y)
 static BOOL brush_tool(void)
 {
     return (tool == T_BRUSH || (tool == T_ERASER && eraser_mode != ERASER_MAGIC) || tool == T_CLONE ||
-            tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || (tool == T_HEAL && heal_mode != 2) ||
+            tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || (tool == T_HEAL && heal_mode < 2) ||
             tool == T_QUICKSEL || tool == T_SELBRUSH) &&
            !space_down && !transform_active();
 }
@@ -533,6 +533,13 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         painting = TRUE;
         break;
     case T_HEAL:
+        if (heal_mode == 3) {
+            busy(TRUE);
+            tool_red_eye((LONG)floorf(dx), (LONG)floorf(dy));
+            busy(FALSE);
+            after_edit();
+            break;
+        }
         if (heal_mode == 2) {
             /* Ausbessern: in die Auswahl klicken und auf saubere Stelle ziehen */
             LONG ix = (LONG)floorf(dx), iy = (LONG)floorf(dy);
