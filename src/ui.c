@@ -148,6 +148,7 @@ static const MenuItem m_select[] = {
     SUB("Modify", m_modify), { "Grow", "", CMD_SEL_GROW_SIM }, { "Similar", "", CMD_SEL_SIMILAR }, SEP,
     { "Load Selection...", "", CMD_SEL_LOAD }, { "Save Selection", "", CMD_SEL_SAVE },
     { "Delete Saved Selections", "", CMD_SEL_SAVED_CLEAR }, SEP,
+    { "Transform Selection", "", CMD_TF_SELECTION },
     { "Edit in Quick Mask Mode", "Q", CMD_QUICKMASK }, END };
 static const MenuItem m_fblur[] = {
     { "Average", "", CMD_FLT_AVERAGE }, { "Blur", "", CMD_FLT_BLUR }, { "Blur More", "", CMD_FLT_BLURMORE },
@@ -2884,7 +2885,7 @@ static BOOL cmd_enabled(LONG c)
         return filter_last_name() != NULL;
     case CMD_FADE:
         return fade_possible();
-    case CMD_PASTE_INTO: case CMD_SEL_SAVE:
+    case CMD_PASTE_INTO: case CMD_SEL_SAVE: case CMD_TF_SELECTION:
         return doc->hassel;
     case CMD_SEL_LOAD: case CMD_SEL_SAVED_CLEAR:
         return doc->nasel > 0;

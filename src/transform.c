@@ -29,6 +29,7 @@ static ULONG *fpx;              /* schwebende Pixel, premultiplied */
 static UBYTE *fsel;             /* zugehoerige Auswahl (oder NULL) */
 static LONG fx0, fy0, fw, fh;   /* Lage der Quelle */
 static BOOL tf_hadsel;
+static BOOL tf_selonly;         /* Transform Selection: nur die Auswahl, keine Pixel */
 static BOOL tf_text;            /* Textebene ohne Auswahl: bleibt Text (Abbildung geht in die Matrix) */
 
 /* aktuelle Abbildung */
@@ -615,6 +616,8 @@ static void render_rect(LONG x0, LONG y0, LONG x1, LONG y1, BOOL smooth)
         }
 }
 
+static void sel_map(BOOL smooth, LONG x0, LONG y0, LONG x1, LONG y1);
+
 static void render(BOOL smooth)
 {
     LONG x0, y0, x1, y1;
@@ -623,6 +626,13 @@ static void render(BOOL smooth)
         build_uvmap(x0 < 0 ? 0 : x0, y0 < 0 ? 0 : y0, x1 > doc->w ? doc->w : x1, y1 > doc->h ? doc->h : y1);
     else if (tf_mode != TM_AFFINE)
         build_homography();
+    if (tf_selonly) {
+        sel_map(smooth, x0, y0, x1, y1);
+        bx0 = x0; by0 = y0; bx1 = x1; by1 = y1;
+        tf_rendered = TRUE;
+        overlay_changed();
+        return;
+    }
     if (tf_rendered) {
         /* alte Lage freiraeumen (falls ausserhalb der neuen) */
         if (bx0 < x0 || by0 < y0 || bx1 > x1 || by1 > y1) {
@@ -668,6 +678,7 @@ static void free_state(void)
     tf_mode = TM_AFFINE;
     tf_ovl = FALSE;
     tf_on = FALSE;
+    tf_selonly = FALSE;
     view_transform_overlay = NULL;
 }
 
@@ -804,12 +815,114 @@ static void transform_selection(void)
     sel_update_bounds();
 }
 
+/* ---- Transform Selection: nur die Auswahl, Pixel bleiben ---- */
+
+static void sel_clear_rect(LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    LONG y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > doc->w) x1 = doc->w;
+    if (y1 > doc->h) y1 = doc->h;
+    for (y = y0; y < y1 && x1 > x0; y++)
+        memset(doc->sel + y * doc->w + x0, 0, x1 - x0);
+}
+
+/* fsel abgebildet in doc->sel schreiben (geglaettet: bilinear) */
+static void sel_map(BOOL smooth, LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    float c = cosf(tang), s = sinf(tang);
+    float m00 = c / tsx, m01 = s / tsx, m10 = -s / tsy, m11 = c / tsy;
+    LONG x, y;
+    if (tf_mode == TM_AFFINE && tang == 0.0f)
+        smooth = FALSE;         /* nur skaliert/verschoben: Kanten bleiben hart */
+    if (tf_rendered)
+        sel_clear_rect(bx0, by0, bx1, by1);
+    else
+        sel_clear_rect(fx0, fy0, fx0 + fw, fy0 + fh);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > doc->w) x1 = doc->w;
+    if (y1 > doc->h) y1 = doc->h;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            float dx = x + 0.5f - tcx, dy = y + 0.5f - tcy;
+            float u = m00 * dx + m01 * dy + fw * 0.5f, v = m10 * dx + m11 * dy + fh * 0.5f;
+            if (tf_mode != TM_AFFINE && !src_uv(x + 0.5f, y + 0.5f, &u, &v))
+                continue;
+            if (!smooth) {
+                LONG iu = (LONG)floorf(u), iv = (LONG)floorf(v);
+                if (iu >= 0 && iv >= 0 && iu < fw && iv < fh)
+                    doc->sel[y * doc->w + x] = fsel[iv * fw + iu];
+            } else {
+                float uu = u - 0.5f, vv = v - 0.5f;
+                LONG iu = (LONG)floorf(uu), iv = (LONG)floorf(vv);
+                ULONG wu, wv, a, b, cc, d, top, bot;
+                if (iu < -1 || iv < -1 || iu >= fw || iv >= fh)
+                    continue;
+                wu = (ULONG)((uu - iu) * 256.0f);
+                wv = (ULONG)((vv - iv) * 256.0f);
+                a = (iu >= 0 && iv >= 0) ? fsel[iv * fw + iu] : 0;
+                b = (iu + 1 < fw && iv >= 0) ? fsel[iv * fw + iu + 1] : 0;
+                cc = (iu >= 0 && iv + 1 < fh) ? fsel[(iv + 1) * fw + iu] : 0;
+                d = (iu + 1 < fw && iv + 1 < fh) ? fsel[(iv + 1) * fw + iu + 1] : 0;
+                top = a * (256 - wu) + b * wu;
+                bot = cc * (256 - wu) + d * wu;
+                doc->sel[y * doc->w + x] = (UBYTE)((top * (256 - wv) + bot * wv + 32768) >> 16);
+            }
+        }
+    sel_update_bounds();
+    view_ants_rebuild();
+}
+
+BOOL transform_selection_begin(void)
+{
+    LONG y;
+    if (tf_on)
+        return TRUE;
+    if (!doc->hassel || doc->selx1 <= doc->selx0 || doc->sely1 <= doc->sely0) {
+        status_message("No selection");
+        return FALSE;
+    }
+    fx0 = doc->selx0; fy0 = doc->sely0;
+    fw = doc->selx1 - fx0; fh = doc->sely1 - fy0;
+    if (!(fsel = AllocVec(fw * fh, MEMF_ANY))) {
+        status_message("Not enough memory");
+        return FALSE;
+    }
+    for (y = 0; y < fh; y++)
+        memcpy(fsel + y * fw, doc->sel + (fy0 + y) * doc->w + fx0, fw);
+    tf_layer = doc->layers[doc->active];
+    tf_hadsel = TRUE;
+    tf_text = FALSE;
+    tf_selonly = TRUE;
+    tcx = fx0 + fw * 0.5f;
+    tcy = fy0 + fh * 0.5f;
+    tsx = tsy = 1.0f;
+    tang = 0.0f;
+    tf_rendered = FALSE;
+    drag = DR_NONE;
+    tf_on = TRUE;
+    view_transform_overlay = tf_overlay;
+    ov_x0 = ov_x1 = 0;
+    overlay_changed();
+    return TRUE;
+}
+
 void transform_apply(void)
 {
     UndoRec *u;
     LONG i, n;
     if (!tf_on)
         return;
+    if (tf_selonly) {
+        if (tf_rendered)
+            render(TRUE);       /* endgueltig geglaettet */
+        view_inval(ov_x0, ov_y0, ov_x1, ov_y1);
+        free_state();
+        view_ants_rebuild();
+        return;
+    }
     if (!tf_rendered && tsx == 1.0f && tsy == 1.0f && tang == 0.0f) {
         transform_cancel();     /* nichts veraendert */
         return;
@@ -850,6 +963,18 @@ void transform_cancel(void)
     LONG i, n;
     if (!tf_on)
         return;
+    if (tf_selonly) {           /* Auswahl wiederherstellen */
+        LONG y;
+        if (tf_rendered)
+            sel_clear_rect(bx0, by0, bx1, by1);
+        for (y = 0; y < fh; y++)
+            memcpy(doc->sel + (fy0 + y) * doc->w + fx0, fsel + y * fw, fw);
+        sel_update_bounds();
+        view_inval(ov_x0, ov_y0, ov_x1, ov_y1);
+        free_state();
+        view_ants_rebuild();
+        return;
+    }
     doc_cache_drop();
     n = doc->tw * doc->th;
     for (i = 0; i < n; i++)

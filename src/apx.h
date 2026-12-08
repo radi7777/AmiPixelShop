@@ -494,6 +494,7 @@ void text_free(void);
 /* ---- Transformieren (transform.c) ---- */
 BOOL transform_active(void);
 BOOL transform_begin(void);
+BOOL transform_selection_begin(void);   /* Select > Transform Selection */
 void transform_apply(void);
 void transform_set_mode(LONG m);
 extern LONG lq_tool, lq_size, lq_pressure;
@@ -782,7 +783,7 @@ enum {
     CMD_FLT_CLOUDS, CMD_FLT_DIFFCLOUDS, CMD_FLT_OILPAINT, CMD_FLT_WIND, CMD_FLT_SOLARIZE, CMD_FLT_DIFFUSE,
     CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
-    CMD_QUICKMASK,
+    CMD_QUICKMASK, CMD_TF_SELECTION,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

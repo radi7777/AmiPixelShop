@@ -1556,6 +1556,12 @@ void do_command(LONG c)
             status_message("Return: apply   Esc: cancel");
         }
         break;
+    case CMD_TF_SELECTION:
+        if (!transform_active() && transform_selection_begin()) {
+            ui_draw_options();
+            status_message("Transform Selection   Return: apply   Esc: cancel");
+        }
+        break;
     case CMD_FLT_LIQUIFY:
         if (liquify_active() || painting || moving || locked(LOCK_PIXELS))
             break;
