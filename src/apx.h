@@ -668,6 +668,12 @@ extern BOOL heal_ai;
 void clone_set_source(float x, float y);
 BOOL clone_has_source(void);
 void clone_begin(float x, float y);
+extern LONG clone_mode;                         /* 0 Kopierstempel, 1 Musterstempel */
+extern ULONG *pat_px;                           /* Muster (gerade RGBA) */
+extern LONG pat_w, pat_h;
+BOOL define_pattern(void);
+void pattern_free(void);
+void pattern_begin(float x, float y);
 extern LONG tool;
 extern LONG sel_mode;
 extern LONG wand_tol;
@@ -807,6 +813,7 @@ enum {
     CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
     CMD_QUICKMASK, CMD_TF_SELECTION,
+    CMD_DEFINE_PATTERN,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

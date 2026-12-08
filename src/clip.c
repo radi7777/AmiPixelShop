@@ -161,6 +161,53 @@ static ULONG unpremul_px(ULONG p)
     return (a << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (b > 255 ? 255 : b);
 }
 
+/* ---- Muster: sichtbares Bild im Auswahlrechteck (oder ganzes Bild) ---- */
+ULONG *pat_px;
+LONG pat_w, pat_h;
+
+BOOL define_pattern(void)
+{
+    LONG x0 = 0, y0 = 0, x1 = doc->w, y1 = doc->h, w, h, x, y;
+    ULONG *buf;
+    if (doc->hassel) {
+        x0 = doc->selx0; y0 = doc->sely0;
+        x1 = doc->selx1; y1 = doc->sely1;
+    }
+    w = x1 - x0;
+    h = y1 - y0;
+    if (w <= 0 || h <= 0) {
+        status_message("The selected area is empty");
+        return FALSE;
+    }
+    if (w > 1024 || h > 1024) {
+        status_message("A pattern can be at most 1024 x 1024 pixels");
+        return FALSE;
+    }
+    doc_process_dirty();
+    if (!(buf = AllocVec(w * h * 4, MEMF_ANY))) {
+        status_message("Not enough memory");
+        return FALSE;
+    }
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            ULONG p = unpremul_px(doc->flat[(y0 + y) * doc->w + x0 + x]);
+            buf[y * w + x] = (p >> 24) ? p : 0;
+        }
+    pattern_free();
+    pat_px = buf;
+    pat_w = w;
+    pat_h = h;
+    return TRUE;
+}
+
+void pattern_free(void)
+{
+    if (pat_px)
+        FreeVec(pat_px);
+    pat_px = NULL;
+    pat_w = pat_h = 0;
+}
+
 BOOL clip_copy(BOOL merged, BOOL cut)
 {
     Layer *l = doc->layers[doc->active];

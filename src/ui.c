@@ -68,6 +68,7 @@ static const MenuItem m_edit[] = {
     { "Paste", "Ctrl+V", CMD_PASTE }, { "Paste in Place", "", CMD_PASTE_IN_PLACE },
     { "Paste Into", "", CMD_PASTE_INTO }, { "Clear", "Del", CMD_ERASE }, SEP,
     { "Fill...", "Shift+F5", CMD_EDIT_FILL }, { "Stroke...", "", CMD_EDIT_STROKE }, SUB("Quick Fill", m_fill), SEP,
+    { "Define Pattern", "", CMD_DEFINE_PATTERN }, SEP,
     { "Generative Fill...", "", CMD_GEN_FILL }, { "Generative Remove", "", CMD_GEN_REMOVE },
     { "AI Settings...", "", CMD_AI_SETTINGS }, { "AI API Key...", "", CMD_AI_KEY }, SEP,
     { "Free Transform", "Ctrl+T", CMD_FREE_TF }, SUB("Transform", m_transform), SEP,
@@ -910,8 +911,10 @@ void ui_draw_options(void)
                  "Paint over a spot - it is replaced by matching texture from nearby", COL_DIM);
         }
         break;
-    case T_CLONE:
+    case T_CLONE: {
+        static const char *cm[2] = { "Clone", "Pattern" };
         x = brush_button(x, y) + 12;
+        x = button_group(x, y, cm, 2, 0, clone_mode) + 16;
         opt_sliders[n_opt_sliders++] = &sl_opac;
         opt_sliders[n_opt_sliders++] = &sl_flow;
         for (i = 0; i < n_opt_sliders; i++)
@@ -919,8 +922,16 @@ void ui_draw_options(void)
         chk_x[0] = x;
         x = checkbox(x, y, "Aligned", clone_aligned);
         chk_w[0] = x - chk_x[0];
-        text(x + 18, ty, "Alt+click: set source", COL_DIM);
-        break;
+        if (clone_mode == 1) {
+            char s[64];
+            if (pat_px)
+                sprintf(s, "Pattern: %ld x %ld px", (long)pat_w, (long)pat_h);
+            else
+                strcpy(s, "No pattern - use Edit > Define Pattern");
+            text(x + 18, ty, s, COL_DIM);
+        } else
+            text(x + 18, ty, "Alt+click: set source", COL_DIM);
+        break; }
     case T_GRADIENT: {
         static const char *types[2] = { "Linear", "Radial" };
         static const char *modes[2] = { "Foreground to Background", "Foreground to Transparent" };
@@ -3252,6 +3263,13 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 ui_draw_options();
                 return TRUE;
             }
+        if (tool == T_CLONE)
+            for (i = 0; i < 2; i++)
+                if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && !(x >= brush_bx && x < brush_bx + 70)) {
+                    clone_mode = i;
+                    ui_draw_options();
+                    return TRUE;
+                }
         if (tool == T_HEAL)
             for (i = 0; i < 4; i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && !(x >= brush_bx && x < brush_bx + 70)) {

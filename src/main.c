@@ -577,6 +577,16 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         painting = TRUE;
         break;
     case T_CLONE:
+        if (clone_mode == 1) {
+            if (!pat_px) {
+                status_message("Define a pattern first (Edit > Define Pattern)");
+                break;
+            }
+            if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
+            pattern_begin(dx, dy);
+            painting = TRUE;
+            break;
+        }
         if (qual & QUAL_ALT) {
             clone_set_source(dx, dy);
             status_message("Clone source set");
@@ -2110,6 +2120,18 @@ void do_command(LONG c)
             selection_changed();
         }
         break; }
+    case CMD_DEFINE_PATTERN:
+        if (painting || moving)
+            break;
+        busy(TRUE);
+        if (define_pattern()) {
+            char msg[64];
+            sprintf(msg, "Pattern defined (%ld x %ld px)", (long)pat_w, (long)pat_h);
+            status_message(msg);
+            ui_draw_options();
+        }
+        busy(FALSE);
+        break;
     case CMD_FADE:
         finish_interaction();
         edit_fade();
@@ -2825,6 +2847,7 @@ static void cleanup(void)
     LONG i;
     arexx_cleanup();
     blend_lut_free();
+    pattern_free();
     ai_shutdown();
     upd_shutdown();
     for (i = 0; i < ndocs; i++) {

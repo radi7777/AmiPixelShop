@@ -40,6 +40,8 @@ static ULONG *fx_tmp, *fx_smudge;
 static LONG fx_tmp_size;
 static BOOL fx_smudge_init;
 BOOL clone_aligned = TRUE;
+LONG clone_mode;
+static BOOL s_pat;
 BOOL heal_ai;                   /* Reparaturpinsel: Bereich per KI fuellen */
 static BOOL cl_src_set, cl_off_set;
 static float cl_sx, cl_sy;
@@ -561,8 +563,21 @@ static void dab(float cx, float cy)
                 }
                 if (s_clone) {
                     LONG i;
-                    for (i = 0; i < ax1 - ax0; i++)
-                        cl_row[i] = clone_src(ax0 + i + s_ox, y + s_oy);
+                    if (s_pat) {
+                        LONG py = (y + s_oy) % pat_h, px;
+                        const ULONG *row;
+                        if (py < 0) py += pat_h;
+                        row = pat_px + py * pat_w;
+                        px = (ax0 + s_ox) % pat_w;
+                        if (px < 0) px += pat_w;
+                        for (i = 0; i < ax1 - ax0; i++) {
+                            cl_row[i] = row[px];
+                            if (++px == pat_w)
+                                px = 0;
+                        }
+                    } else
+                        for (i = 0; i < ax1 - ax0; i++)
+                            cl_row[i] = clone_src(ax0 + i + s_ox, y + s_oy);
                     span_dab_src(t->px + off, orig + off, cov_map[idx] + off,
                                  bmask + (y - by0) * s + (ax0 - bx0),
                                  doc->hassel ? doc->sel + y * doc->w + ax0 : NULL,
@@ -965,6 +980,21 @@ void clone_begin(float x, float y)
     stroke_start(x, y, FALSE, TRUE);
 }
 
+/* Musterstempel: ausgerichtet = Muster am Dokument verankert, sonst am
+ * Strichanfang */
+void pattern_begin(float x, float y)
+{
+    s_fx = 0;
+    s_heal = FALSE;
+    s_hist = FALSE;
+    s_pat = TRUE;
+    s_ox = clone_aligned ? 0 : -(LONG)floorf(x);
+    s_oy = clone_aligned ? 0 : -(LONG)floorf(y);
+    stroke_start(x, y, FALSE, TRUE);
+    if (!s_active)
+        s_pat = FALSE;
+}
+
 void stroke_to(float x, float y)
 {
     float dx, dy, dist, spacing, t;
@@ -1039,10 +1069,11 @@ void stroke_end(void)
         static const char *fxn[8] = { "", "Blur Tool", "Sharpen Tool", "Smudge Tool", "Dodge Tool", "Burn Tool",
                                       "Sponge Tool", "Sponge Tool" };
         u = undo_begin_target(s_heal ? (s_heal_src ? "Healing Brush" : "Spot Healing Brush") : s_hist ? "History Brush" : s_fx ? fxn[s_fx] :
-                              s_clone ? "Clone Stamp" : s_bg ? "Background Eraser" : s_crep ? "Color Replacement" :
+                              s_pat ? "Pattern Stamp" : s_clone ? "Clone Stamp" : s_bg ? "Background Eraser" : s_crep ? "Color Replacement" :
                               s_erase ? "Eraser" : "Brush Tool");
         s_bg = FALSE;
         s_crep = FALSE;
+        s_pat = FALSE;
         s_hist = FALSE;
     }
     for (i = 0; i < ntouched; i++) {
