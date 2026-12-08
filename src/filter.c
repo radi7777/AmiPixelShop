@@ -2676,12 +2676,50 @@ void adjust_defaults(AdjInfo *a, LONG cmd)
 
 /* Korrektur auf n Pixel (ARGB straight) anwenden; Tabellen-Korrekturen werden
  * einmal je Einstellung ueber eine Graurampe berechnet */
+static AdjInfo adj_cached;
+static UBYTE adj_t[3][256];     /* R, G, B */
+static BOOL adj_valid;
+
+/* Tabellen-Korrekturen (Helligkeit/Kontrast, Tonwert, Kurven, Tontrennung):
+ * je Kanal 256 Eintraege; sonst NULL */
+const UBYTE *adjust_tables(const AdjInfo *a)
+{
+    Filter *f = adj_filter(a->cmd);
+    LONG i;
+    if (!f || !(a->cmd == CMD_ADJ_BRICON || a->cmd == CMD_ADJ_LEVELS || a->cmd == CMD_ADJ_CURVES ||
+                a->cmd == CMD_ADJ_POSTER))
+        return NULL;
+    if (!adj_valid || memcmp(a, &adj_cached, sizeof(adj_cached))) {
+        ULONG ramp[256];
+        for (i = 0; i < 256; i++)
+            ramp[i] = 0xFF000000 | ((ULONG)i * 0x010101);
+        if (a->cmd == CMD_ADJ_CURVES) {
+            Curve save[4];
+            memcpy(save, curves, sizeof(save));
+            memcpy(curves, a->curves, sizeof(save));
+            f->run(ramp, 256, 1, a->v, 0, 0);
+            memcpy(curves, save, sizeof(save));
+        } else if (a->cmd == CMD_ADJ_LEVELS) {
+            lv_cur = (const LONG (*)[5])a->lv;
+            f->run(ramp, 256, 1, a->v, 0, 0);
+            lv_cur = levels_ch;
+        } else
+            f->run(ramp, 256, 1, a->v, 0, 0);
+        for (i = 0; i < 256; i++) {
+            adj_t[0][i] = (UBYTE)(ramp[i] >> 16);
+            adj_t[1][i] = (UBYTE)(ramp[i] >> 8);
+            adj_t[2][i] = (UBYTE)ramp[i];
+        }
+        adj_cached = *a;
+        adj_valid = TRUE;
+    }
+    return adj_t[0];
+}
+
 void adjust_apply(const AdjInfo *a, ULONG *p, LONG n)
 {
-    static AdjInfo cached;
-    static UBYTE tr[256], tg[256], tb[256];
-    static BOOL valid;
     Filter *f = adj_filter(a->cmd);
+    const UBYTE *t;
     LONG i;
     if (!f)
         return;
@@ -2695,32 +2733,8 @@ void adjust_apply(const AdjInfo *a, ULONG *p, LONG n)
         f->run(p, n, 1, vv, 0, 0);
         return;
     }
-    if (a->cmd == CMD_ADJ_BRICON || a->cmd == CMD_ADJ_LEVELS || a->cmd == CMD_ADJ_CURVES ||
-        a->cmd == CMD_ADJ_POSTER) {
-        if (!valid || memcmp(a, &cached, sizeof(cached))) {
-            ULONG ramp[256];
-            for (i = 0; i < 256; i++)
-                ramp[i] = 0xFF000000 | ((ULONG)i * 0x010101);
-            if (a->cmd == CMD_ADJ_CURVES) {
-                Curve save[4];
-                memcpy(save, curves, sizeof(save));
-                memcpy(curves, a->curves, sizeof(save));
-                f->run(ramp, 256, 1, a->v, 0, 0);
-                memcpy(curves, save, sizeof(save));
-            } else if (a->cmd == CMD_ADJ_LEVELS) {
-                lv_cur = (const LONG (*)[5])a->lv;
-                f->run(ramp, 256, 1, a->v, 0, 0);
-                lv_cur = levels_ch;
-            } else
-                f->run(ramp, 256, 1, a->v, 0, 0);
-            for (i = 0; i < 256; i++) {
-                tr[i] = (UBYTE)(ramp[i] >> 16);
-                tg[i] = (UBYTE)(ramp[i] >> 8);
-                tb[i] = (UBYTE)ramp[i];
-            }
-            cached = *a;
-            valid = TRUE;
-        }
+    if ((t = adjust_tables(a))) {
+        const UBYTE *tr = t, *tg = t + 256, *tb = t + 512;
         for (i = 0; i < n; i++) {
             ULONG c = p[i];
             p[i] = (c & 0xFF000000) | ((ULONG)tr[(c >> 16) & 0xFF] << 16) |

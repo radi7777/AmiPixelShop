@@ -552,6 +552,7 @@ void adjust_sanitize(AdjInfo *a);   /* Werte aus einer Datei pruefen */
 BOOL adjust_has_dialog(LONG cmd);   /* neue Korrektur mit eigenem Fenster */
 void fx_sanitize(LayerFx *f);
 void adjust_apply(const AdjInfo *a, ULONG *p, LONG n);
+const UBYTE *adjust_tables(const AdjInfo *a);   /* 3x256 (R,G,B) oder NULL */
 BOOL adjust_dialog(AdjInfo *a, void (*preview)(void));
 const char *adjust_name(LONG cmd);
 

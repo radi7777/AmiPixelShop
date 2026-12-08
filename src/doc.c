@@ -799,6 +799,33 @@ static void comp_adjust(ULONG *dst, LONG ds, Layer *ly, LONG idx, LONG vw, LONG 
         if (k == TILE_PIX)
             m = NULL;
     }
+    if (state == TF_OPAQUE && !m && op == 255 && !ca) {
+        /* deckende Kachel, volle Wirkung: vormultipliziert = gerade, also
+         * ohne Umrechnung; Tabellen-Korrekturen direkt im Komposit */
+        const UBYTE *t = adjust_tables(ly->adj);
+        if (t) {
+            const UBYTE *tr = t, *tg = t + 256, *tb = t + 512;
+            for (y = 0; y < vh; y++) {
+                ULONG *d = dst + y * ds;
+                for (x = 0; x < vw; x++) {
+                    ULONG c = d[x];
+                    d[x] = 0xFF000000 | ((ULONG)tr[(c >> 16) & 0xFF] << 16) |
+                           ((ULONG)tg[(c >> 8) & 0xFF] << 8) | tb[c & 0xFF];
+                }
+            }
+            return;
+        }
+        for (y = 0; y < vh; y++)
+            CopyMem(dst + y * ds, tmp + y * vw, vw * 4);
+        adjust_apply(ly->adj, tmp, vw * vh);
+        for (y = 0; y < vh; y++) {
+            ULONG *d = dst + y * ds;
+            const ULONG *c = tmp + y * vw;
+            for (x = 0; x < vw; x++)
+                d[x] = 0xFF000000 | c[x];
+        }
+        return;
+    }
     for (y = 0; y < vh; y++)
         unpremul(dst + y * ds, tmp + y * vw, vw);
     adjust_apply(ly->adj, tmp, vw * vh);
