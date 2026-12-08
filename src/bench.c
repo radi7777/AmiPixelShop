@@ -126,6 +126,63 @@ void bench_run(void)
                !memcmp(oc, oa, BN * 4));
     }
 
+    /* Ebene ueber Komposit: C mit Spruengen gegen C ohne Spruenge,
+     * Zufall und Laeufe (wie in Bildern: lange Strecken leer/deckend) */
+    {
+        extern void span_layer_over_nb(ULONG *, const ULONG *, LONG, ULONG);
+        LONG run;
+        for (run = 0; run < 2; run++) {
+            if (run) {
+                ULONG v = 0;
+                for (i = 0; i < BN; i++) {
+                    if (i % 97 == 0)
+                        v = rnd_straight();
+                    src[i] = (v & 0xFF000000) | (rnd() & 0xFFFFFF);
+                }
+            }
+            for (k = 0; k < 2; k++) {
+                ULONG op = k ? 160 : 255;
+                tc = ta = 0;
+                for (i = 0; i < rep; i++) {
+                    CopyMemQuick(dst, oc, BN * 4);
+                    t = now_us();
+                    span_layer_over_c(oc, src, BN, op);
+                    tc += now_us() - t;
+                    CopyMemQuick(dst, oa, BN * 4);
+                    t = now_us();
+                    span_layer_over_nb(oa, src, BN, op);
+                    ta += now_us() - t;
+                }
+                report(run ? (k ? "Over runs nobranch 62%" : "Over runs nobranch 100%")
+                           : (k ? "Over nobranch (62%)" : "Over nobranch (100%)"), BN * rep, tc, ta,
+                       !memcmp(oc, oa, BN * 4));
+            }
+        }
+    }
+
+    /* Fuellmethoden ueber deckendem Untergrund: allgemein gegen deckende Fassung */
+    {
+        extern void bench_blend_pair(LONG, ULONG *, ULONG *, const ULONG *, LONG, ULONG, ULONG *, ULONG *);
+        static const LONG modes[4] = { BM_MULTIPLY, BM_SCREEN, BM_OVERLAY, BM_SOFTLIGHT };
+        static const char *mn[4] = { "Multiply (opaque base)", "Screen (opaque base)",
+                                     "Overlay (opaque base)", "Soft Light (opaque base)" };
+        LONG m;
+        for (i = 0; i < BN; i++) {
+            src[i] = rnd_straight();
+            dst[i] = 0xFF000000 | (rnd() & 0xFFFFFF);
+        }
+        for (m = 0; m < 4; m++) {
+            ULONG op = m & 1 ? 160 : 255;
+            tc = ta = 0;
+            for (i = 0; i < 4; i++) {
+                CopyMemQuick(dst, oc, BN * 4);
+                CopyMemQuick(dst, oa, BN * 4);
+                bench_blend_pair(modes[m], oc, oa, src, BN, op, &tc, &ta);
+            }
+            report(mn[m], BN * 4, tc, ta, !memcmp(oc, oa, BN * 4));
+        }
+    }
+
     /* Box-Unschaerfe */
     for (i = 0; i < BN; i++)
         src[i] = rnd_premul();

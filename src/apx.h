@@ -279,6 +279,8 @@ void span_copy_map(ULONG *d, const ULONG *row, const LONG *xmap, LONG n);
 void span_layer_first(ULONG *d, const ULONG *s, LONG n, ULONG op);
 /* Ebene mit Fuellmethode ueber premultiplied Hintergrund legen */
 void span_blend(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode);
+void span_blend_opq(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode);   /* d ganz deckend */
+void blend_lut_free(void);
 void span_unpremul(const ULONG *s, ULONG *d, LONG n);  /* premultiplied -> straight (doc.c) */
 
 /* Je Kern eine C-Referenz (_c) und eine Assembler-Fassung (_asm, pixel_asm.s);
@@ -290,6 +292,7 @@ void span_show_mix_map_c(ULONG *d, const ULONG *row, const LONG *xmap, LONG n, L
 void span_show_mix_map_asm(ULONG *d, const ULONG *row, const LONG *xmap, LONG n, LONG cx, LONG cyp);
 extern void (*span_show_mix_map)(ULONG *d, const ULONG *row, const LONG *xmap, LONG n, LONG cx, LONG cyp);
 void span_layer_over_c(ULONG *d, const ULONG *s, LONG n, ULONG op);
+void span_layer_over_nb(ULONG *d, const ULONG *s, LONG n, ULONG op);   /* benutzt: ohne Spruenge */
 void span_layer_over_asm(ULONG *d, const ULONG *s, LONG n, ULONG op);
 extern void (*span_layer_over)(ULONG *d, const ULONG *s, LONG n, ULONG op);
 void blur_h_c(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *pad);

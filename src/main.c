@@ -899,6 +899,7 @@ static void mouse_up(void)
     panning = FALSE;
     if (quicksel) {
         quicksel = FALSE;
+        sel_update_bounds();    /* waehrend des Strichs nur grob erweitert */
         selection_changed();
     }
     if (patching) {
@@ -2804,6 +2805,7 @@ static void cleanup(void)
 {
     LONG i;
     arexx_cleanup();
+    blend_lut_free();
     ai_shutdown();
     upd_shutdown();
     for (i = 0; i < ndocs; i++) {

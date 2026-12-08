@@ -733,6 +733,9 @@ static void comp_tile(ULONG *dst, LONG ds, const ULONG *src, LONG tflag, LONG op
     } else if (mode == BM_NORMAL) {
         for (y = 0; y < vh; y++)
             span_layer_over(dst + y * ds, src + y * TILE_SIZE, vw, opacity);
+    } else if (*state == TF_OPAQUE) {
+        for (y = 0; y < vh; y++)
+            span_blend_opq(dst + y * ds, src + y * TILE_SIZE, vw, opacity, mode);
     } else {
         for (y = 0; y < vh; y++)
             span_blend(dst + y * ds, src + y * TILE_SIZE, vw, opacity, mode);

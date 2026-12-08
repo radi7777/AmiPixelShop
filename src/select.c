@@ -255,6 +255,26 @@ void sel_invert(void)
     sel_update_bounds();
 }
 
+static BOOL qs_sub;             /* Quick Selection / Auswahlpinsel: abziehen */
+
+/* waehrend eines Strichs: Grenzen nur um den getupften Bereich erweitern
+ * (Abziehen laesst sie stehen); exakt erst am Ende mit sel_update_bounds */
+static void sel_bounds_grow(LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    if (qs_sub || x0 >= x1 || y0 >= y1)
+        return;
+    if (!doc->hassel) {
+        doc->hassel = TRUE;
+        doc->selx0 = x0; doc->sely0 = y0;
+        doc->selx1 = x1; doc->sely1 = y1;
+        return;
+    }
+    if (x0 < doc->selx0) doc->selx0 = x0;
+    if (y0 < doc->sely0) doc->sely0 = y0;
+    if (x1 > doc->selx1) doc->selx1 = x1;
+    if (y1 > doc->sely1) doc->sely1 = y1;
+}
+
 void sel_update_bounds(void)
 {
     LONG x, y, w = doc->w;
@@ -662,7 +682,6 @@ void sel_smooth(LONG r)
 
 /* ---- Schnellauswahl: mit dem Pinsel ueber das Objekt malen ---- */
 
-static BOOL qs_sub;
 static UBYTE *qs_m;
 static LONG *qs_stack;
 static LONG qs_max;
@@ -790,7 +809,7 @@ void sel_quick_dab(float cx, float cy, LONG size)
             if (m[x])
                 s[x] = qs_sub ? 0 : 255;
     }
-    sel_update_bounds();
+    sel_bounds_grow(x0, y0, x1, y1);
 }
 
 /* Auswahlpinsel: runder Tupfer, Rand nach Haerte (0..100) weich */
@@ -834,7 +853,7 @@ void sel_brush_dab(float cx, float cy, LONG size, LONG hard)
                 s[x] = (UBYTE)c;
         }
     }
-    sel_update_bounds();
+    sel_bounds_grow(x0, y0, x1, y1);
 }
 
 /* ---- Select > Color Range ---- */

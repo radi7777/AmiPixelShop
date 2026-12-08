@@ -834,6 +834,7 @@ static void sel_map(BOOL smooth, LONG x0, LONG y0, LONG x1, LONG y1)
     float c = cosf(tang), s = sinf(tang);
     float m00 = c / tsx, m01 = s / tsx, m10 = -s / tsy, m11 = c / tsy;
     LONG x, y;
+    BOOL exact = smooth;        /* nach dem Ziehen: Grenzen exakt, waehrenddessen grob */
     if (tf_mode == TM_AFFINE && tang == 0.0f)
         smooth = FALSE;         /* nur skaliert/verschoben: Kanten bleiben hart */
     if (tf_rendered)
@@ -871,7 +872,13 @@ static void sel_map(BOOL smooth, LONG x0, LONG y0, LONG x1, LONG y1)
                 doc->sel[y * doc->w + x] = (UBYTE)((top * (256 - wv) + bot * wv + 32768) >> 16);
             }
         }
-    sel_update_bounds();
+    if (exact || x0 >= x1 || y0 >= y1)
+        sel_update_bounds();
+    else {
+        doc->hassel = TRUE;
+        doc->selx0 = x0; doc->sely0 = y0;
+        doc->selx1 = x1; doc->sely1 = y1;
+    }
     view_ants_rebuild();
 }
 

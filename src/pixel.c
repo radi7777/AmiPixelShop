@@ -25,7 +25,7 @@ static UBYTE softlight_d[256];  /* W3C: D(cb) fuer Weiches Licht */
 void (*span_show_mix)(ULONG *, const ULONG *, LONG, LONG, LONG) = span_show_mix_asm;
 void (*span_show_mix_map)(ULONG *, const ULONG *, const LONG *, LONG, LONG, LONG) = span_show_mix_map_asm;
 /* Ebene: gcc ist hier so gut wie Handarbeit (Benchmark), daher C */
-void (*span_layer_over)(ULONG *, const ULONG *, LONG, ULONG) = span_layer_over_c;
+void (*span_layer_over)(ULONG *, const ULONG *, LONG, ULONG) = span_layer_over_nb;
 void (*blur_h)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_h_asm;
 void (*blur_v)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_v_asm;
 
@@ -132,6 +132,24 @@ void span_layer_over_c(ULONG *d, const ULONG *s, LONG n, ULONG op)
         a2 = a + (a >> 7);
         inv = 256 - a2;
         q = d[i];
+        d[i] = ((a << 24)
+                | ((((p & 0xFF00FF) * a2) >> 8) & 0xFF00FF)
+                | ((((p & 0x00FF00) * a2) >> 8) & 0x00FF00))
+             + ((((q & 0xFF00FF) * inv) >> 8) & 0xFF00FF)
+             + ((((q >> 8) & 0xFF00FF) * inv) & 0xFF00FF00);
+    }
+}
+
+/* wie span_layer_over_c, ohne Sprung je Pixel (a = 0 und 255 ergeben dasselbe) */
+void span_layer_over_nb(ULONG *d, const ULONG *s, LONG n, ULONG op)
+{
+    LONG i;
+    op += op >> 7;
+    for (i = 0; i < n; i++) {
+        ULONG p = s[i], q = d[i], a, a2, inv;
+        a = ((p >> 24) * op) >> 8;
+        a2 = a + (a >> 7);
+        inv = 256 - a2;
         d[i] = ((a << 24)
                 | ((((p & 0xFF00FF) * a2) >> 8) & 0xFF00FF)
                 | ((((p & 0x00FF00) * a2) >> 8) & 0x00FF00))
@@ -364,6 +382,45 @@ BLEND_FN(bl_exclusion, F_EXCLUSION)
 BLEND_FN(bl_subtract, F_SUBTRACT)
 BLEND_FN(bl_divide, F_DIVIDE)
 
+/* Untergrund ganz deckend (ganze Kachel): ohne Pruefung je Pixel, Kanaele
+ * ausgeschrieben. Gleiche Formel wie der deckende Zweig oben; as = 0 ergibt
+ * DIV255(qc * 255) = qc, also bitgenau gleich. */
+#define BLEND_OPQ(NAME, F)                                                      \
+static void NAME(ULONG *d, const ULONG *s, LONG n, ULONG op)                    \
+{                                                                               \
+    LONG i;                                                                     \
+    for (i = 0; i < n; i++) {                                                   \
+        ULONG p = s[i], q = d[i];                                               \
+        LONG as = DIV255((p >> 24) * op), ia = 255 - as;                        \
+        LONG r = (q >> 16) & 0xFF, g = (q >> 8) & 0xFF, b = q & 0xFF;           \
+        LONG sr = (p >> 16) & 0xFF, sg = (p >> 8) & 0xFF, sb = p & 0xFF;        \
+        LONG mr = F(r, sr), mg = F(g, sg), mb = F(b, sb);                       \
+        d[i] = 0xFF000000                                                       \
+             | ((ULONG)DIV255(r * ia + mr * as) << 16)                          \
+             | ((ULONG)DIV255(g * ia + mg * as) << 8)                           \
+             | (ULONG)DIV255(b * ia + mb * as);                                 \
+    }                                                                           \
+}
+BLEND_OPQ(bo_darken, F_DARKEN)
+BLEND_OPQ(bo_multiply, F_MULTIPLY)
+BLEND_OPQ(bo_colorburn, F_COLORBURN)
+BLEND_OPQ(bo_linearburn, F_LINEARBURN)
+BLEND_OPQ(bo_lighten, F_LIGHTEN)
+BLEND_OPQ(bo_screen, F_SCREEN)
+BLEND_OPQ(bo_colordodge, F_COLORDODGE)
+BLEND_OPQ(bo_lineardodge, F_LINEARDODGE)
+BLEND_OPQ(bo_overlay, F_OVERLAY)
+BLEND_OPQ(bo_softlight, F_SOFTLIGHT)
+BLEND_OPQ(bo_hardlight, F_HARDLIGHT)
+BLEND_OPQ(bo_vividlight, F_VIVIDLIGHT)
+BLEND_OPQ(bo_linearlight, F_LINEARLIGHT)
+BLEND_OPQ(bo_pinlight, F_PINLIGHT)
+BLEND_OPQ(bo_hardmix, F_HARDMIX)
+BLEND_OPQ(bo_difference, F_DIFFERENCE)
+BLEND_OPQ(bo_exclusion, F_EXCLUSION)
+BLEND_OPQ(bo_subtract, F_SUBTRACT)
+BLEND_OPQ(bo_divide, F_DIVIDE)
+
 /* ---- nicht trennbare Methoden (W3C): Lum/Sat/ClipColor auf 0..255 ---- */
 
 static inline LONG lum3(LONG r, LONG g, LONG b) { return (r * 77 + g * 151 + b * 28 + 128) >> 8; }
@@ -476,6 +533,108 @@ static void (*const blend_fns[BM_COUNT])(ULONG *, const ULONG *, LONG, ULONG) = 
     bl_difference, bl_exclusion, bl_subtract, bl_divide,
     NULL, NULL, NULL, NULL      /* nicht trennbar: bl_nonsep */
 };
+
+static void (*const blend_opq[BM_COUNT])(ULONG *, const ULONG *, LONG, ULONG) = {
+    NULL,
+    bo_darken, bo_multiply, bo_colorburn, bo_linearburn,
+    bo_lighten, bo_screen, bo_colordodge, bo_lineardodge,
+    bo_overlay, bo_softlight, bo_hardlight, bo_vividlight, bo_linearlight, bo_pinlight, bo_hardmix,
+    bo_difference, bo_exclusion, bo_subtract, bo_divide,
+    NULL, NULL, NULL, NULL
+};
+
+
+/* Tabellen der Fuellmethoden: t[(Untergrund << 8) | Quelle] = F(b, s), 64 KB
+ * je Methode, erst bei Bedarf angelegt */
+static void lb_darken(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_DARKEN(b, c)); }
+static void lb_multiply(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_MULTIPLY(b, c)); }
+static void lb_colorburn(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_COLORBURN(b, c)); }
+static void lb_linearburn(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_LINEARBURN(b, c)); }
+static void lb_lighten(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_LIGHTEN(b, c)); }
+static void lb_screen(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_SCREEN(b, c)); }
+static void lb_colordodge(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_COLORDODGE(b, c)); }
+static void lb_lineardodge(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_LINEARDODGE(b, c)); }
+static void lb_overlay(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_OVERLAY(b, c)); }
+static void lb_softlight(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_SOFTLIGHT(b, c)); }
+static void lb_hardlight(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_HARDLIGHT(b, c)); }
+static void lb_vividlight(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_VIVIDLIGHT(b, c)); }
+static void lb_linearlight(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_LINEARLIGHT(b, c)); }
+static void lb_pinlight(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_PINLIGHT(b, c)); }
+static void lb_hardmix(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_HARDMIX(b, c)); }
+static void lb_difference(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_DIFFERENCE(b, c)); }
+static void lb_exclusion(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_EXCLUSION(b, c)); }
+static void lb_subtract(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_SUBTRACT(b, c)); }
+static void lb_divide(UBYTE *t) { LONG b, c; for (b = 0; b < 256; b++) for (c = 0; c < 256; c++) t[(b << 8) | c] = (UBYTE)CL(F_DIVIDE(b, c)); }
+static void (*const lut_build[BM_COUNT])(UBYTE *) = {
+    NULL,
+    lb_darken, lb_multiply, lb_colorburn, lb_linearburn,
+    lb_lighten, lb_screen, lb_colordodge, lb_lineardodge,
+    lb_overlay, lb_softlight, lb_hardlight, lb_vividlight, lb_linearlight, lb_pinlight, lb_hardmix,
+    lb_difference, lb_exclusion, lb_subtract, lb_divide,
+    NULL, NULL, NULL, NULL
+};
+static UBYTE *blend_lut[BM_COUNT];
+
+static const UBYTE *get_lut(LONG mode)
+{
+    if (!blend_lut[mode] && lut_build[mode] && (blend_lut[mode] = AllocVec(65536, MEMF_ANY)))
+        lut_build[mode](blend_lut[mode]);
+    return blend_lut[mode];
+}
+
+void blend_lut_free(void)
+{
+    LONG i;
+    for (i = 0; i < BM_COUNT; i++)
+        if (blend_lut[i]) {
+            FreeVec(blend_lut[i]);
+            blend_lut[i] = NULL;
+        }
+}
+
+/* deckender Untergrund mit Tabelle (bitgenau wie BLEND_OPQ) */
+static void blend_opq_lut(ULONG *d, const ULONG *s, LONG n, ULONG op, const UBYTE *t)
+{
+    LONG i;
+    for (i = 0; i < n; i++) {
+        ULONG p = s[i], q = d[i];
+        LONG as = DIV255((p >> 24) * op), ia = 255 - as;
+        LONG r = (q >> 16) & 0xFF, g = (q >> 8) & 0xFF, b = q & 0xFF;
+        LONG mr = t[(r << 8) | ((p >> 16) & 0xFF)], mg = t[(g << 8) | ((p >> 8) & 0xFF)], mb = t[(b << 8) | (p & 0xFF)];
+        d[i] = 0xFF000000
+             | ((ULONG)DIV255(r * ia + mr * as) << 16)
+             | ((ULONG)DIV255(g * ia + mg * as) << 8)
+             | (ULONG)DIV255(b * ia + mb * as);
+    }
+}
+
+/* wie span_blend, Untergrund ist ueberall deckend */
+void span_blend_opq(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode)
+{
+    /* Tabelle nur fuer Methoden mit Spruengen/Division; einfache rechnen direkt schneller */
+    static const UBYTE use_lut[BM_COUNT] = {
+        0,  0, 0, 1, 0,  0, 0, 1, 0,  1, 1, 1, 1, 1, 1, 1,  0, 0, 0, 1,  0, 0, 0, 0
+    };
+    const UBYTE *t;
+    if (mode > BM_NORMAL && mode < BM_HUE && use_lut[mode] && (t = get_lut(mode)))
+        blend_opq_lut(d, s, n, op, t);
+    else if (mode > BM_NORMAL && mode < BM_HUE && blend_opq[mode])
+        blend_opq[mode](d, s, n, op);
+    else
+        span_blend(d, s, n, op, mode);
+}
+
+/* BENCH: Multiply bzw. Screen allgemein gegen deckende Fassung */
+void bench_blend_pair(LONG mode, ULONG *d1, ULONG *d2, const ULONG *s, LONG n, ULONG op,
+                      ULONG *t1, ULONG *t2)
+{
+    ULONG t = now_us();
+    blend_fns[mode](d1, s, n, op);
+    *t1 += now_us() - t;
+    t = now_us();
+    span_blend_opq(d2, s, n, op, mode);
+    *t2 += now_us() - t;
+}
 
 void span_blend(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode)
 {
