@@ -44,6 +44,13 @@ BOOL heal_ai;                   /* Reparaturpinsel: Bereich per KI fuellen */
 static BOOL cl_src_set, cl_off_set;
 static float cl_sx, cl_sy;
 static LONG cl_ox, cl_oy;
+static LONG s_ox, s_oy;          /* Quellversatz des laufenden Strichs */
+static BOOL s_heal_src;          /* Reparatur-Pinsel mit Quelle (statt Spot) */
+static BOOL hc_sel;              /* heal_cov: Auswahl statt Strich (Ausbessern) */
+LONG heal_mode;                  /* 0 Spot, 1 Reparatur-Pinsel, 2 Ausbessern */
+static BOOL hs_set, hs_off_set;
+static float hs_sx, hs_sy;
+static LONG hs_ox, hs_oy;
 static ULONG cl_row[TILE_SIZE];
 static ULONG s_color;            /* Farbe des Strichs (bei Maske: Grauwert) */
 static Tile **s_arr;             /* Ziel: Ebenen- oder Maskenkacheln */
@@ -378,7 +385,7 @@ static void dab(float cx, float cy)
                 if (s_clone) {
                     LONG i;
                     for (i = 0; i < ax1 - ax0; i++)
-                        cl_row[i] = clone_src(ax0 + i + cl_ox, y + cl_oy);
+                        cl_row[i] = clone_src(ax0 + i + s_ox, y + s_oy);
                     span_dab_src(t->px + off, orig + off, cov_map[idx] + off,
                                  bmask + (y - by0) * s + (ax0 - bx0),
                                  doc->hassel ? doc->sel + y * doc->w + ax0 : NULL,
@@ -487,7 +494,7 @@ void history_brush_begin(float x, float y)
     if (!hist_prepare(doc->hist_src))
         return;
     s_hist = TRUE;
-    cl_ox = cl_oy = 0;
+    s_ox = s_oy = 0;
     stroke_start(x, y, FALSE, TRUE);
 }
 
@@ -497,7 +504,40 @@ void heal_begin(float x, float y)
 {
     s_fx = 0;
     s_heal = TRUE;
+    s_heal_src = FALSE;
     stroke_start(x, y, FALSE, FALSE);
+}
+
+/* ---- Reparatur-Pinsel: Quelle per Alt+Klick, Ergebnis wie Kopierstempel,
+ * am Strichende an Farbe/Helligkeit der Umgebung angeglichen ---- */
+
+void heal_set_source(float x, float y)
+{
+    hs_sx = x;
+    hs_sy = y;
+    hs_set = TRUE;
+    hs_off_set = FALSE;
+}
+
+BOOL heal_has_source(void)
+{
+    return hs_set;
+}
+
+void heal_brush_begin(float x, float y)
+{
+    s_fx = 0;
+    s_hist = FALSE;
+    if (!hs_off_set || !clone_aligned) {
+        hs_ox = (LONG)floorf(hs_sx - x + 0.5f);
+        hs_oy = (LONG)floorf(hs_sy - y + 0.5f);
+        hs_off_set = TRUE;
+    }
+    s_ox = hs_ox;
+    s_oy = hs_oy;
+    s_heal = TRUE;
+    s_heal_src = TRUE;
+    stroke_start(x, y, FALSE, TRUE);    /* Vorschau: wie Kopierstempel */
 }
 
 static ULONG heal_get(LONG x, LONG y)
@@ -516,19 +556,19 @@ static UBYTE heal_cov(LONG x, LONG y)
     LONG idx;
     if (x < 0 || y < 0 || x >= doc->w || y >= doc->h)
         return 0;
+    if (hc_sel)
+        return doc->sel[y * doc->w + x];
     idx = (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT);
     return touched_flag[idx] && cov_map[idx] ? cov_map[idx][((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)] : 0;
 }
 
 /* Am Strichende: Vorschau zuruecknehmen, passende Textur aus der Umgebung holen
  * und Farbe/Helligkeit zum Rand hin angleichen (Randdifferenz als Membran) */
+static void heal_core(LONG bx0, LONG by0, LONG bx1, LONG by1, BOOL fixed, LONG fox, LONG foy);
+
 static void heal_apply(void)
 {
-    LONG i, x, y, bx0 = doc->w, by0 = doc->h, bx1 = -1, by1 = -1, m = 3;
-    LONG ex0, ey0, ex1, ey1, ew, eh, best_ox = 0, best_oy = 0, k, it, iters;
-    float best = 1e30f, *dd;
-    ULONG *src;
-    UBYTE *cv;
+    LONG i, x, y, bx0 = doc->w, by0 = doc->h, bx1 = -1, by1 = -1;
     /* 1. Vorschau zuruecknehmen */
     for (i = 0; i < ntouched; i++) {
         LONG idx = touched[i];
@@ -556,6 +596,18 @@ static void heal_apply(void)
     }
     if (bx1 < bx0)
         return;
+    heal_core(bx0, by0, bx1, by1, s_heal_src, s_ox, s_oy);
+}
+
+/* Bereich (Deckung heal_cov, Umriss bx0..bx1 einschliesslich) aus der Quelle
+ * um (fox,foy) bzw. der besten Stelle in der Naehe fuellen und angleichen */
+static void heal_core(LONG bx0, LONG by0, LONG bx1, LONG by1, BOOL fixed, LONG fox, LONG foy)
+{
+    LONG x, y, m = 3;
+    LONG ex0, ey0, ex1, ey1, ew, eh, best_ox = 0, best_oy = 0, k, it, iters;
+    float best = 1e30f, *dd;
+    ULONG *src;
+    UBYTE *cv;
     ex0 = bx0 - m; ey0 = by0 - m; ex1 = bx1 + m + 1; ey1 = by1 + m + 1;
     if (ex0 < 0) ex0 = 0;
     if (ey0 < 0) ey0 = 0;
@@ -564,7 +616,11 @@ static void heal_apply(void)
     ew = ex1 - ex0;
     eh = ey1 - ey0;
     /* 3. beste Quelle in der Naehe: Rand (Ring) moeglichst aehnlich */
-    {
+    if (fixed) {
+        best = 0.0f;
+        best_ox = fox;
+        best_oy = foy;
+    } else {
         LONG sz = (bx1 - bx0 > by1 - by0 ? bx1 - bx0 : by1 - by0) + 6, dist;
         static const BYTE dirs[8][2] = { {1,0}, {-1,0}, {0,1}, {0,-1}, {1,1}, {-1,1}, {1,-1}, {-1,-1} };
         for (dist = sz; dist <= sz * 2; dist += sz / 2 + 1)
@@ -698,6 +754,8 @@ void clone_begin(float x, float y)
         cl_oy = (LONG)floorf(cl_sy - y + 0.5f);
         cl_off_set = TRUE;
     }
+    s_ox = cl_ox;
+    s_oy = cl_oy;
     stroke_start(x, y, FALSE, TRUE);
 }
 
@@ -764,7 +822,7 @@ void stroke_end(void)
     if (!s_active)
         return;
     s_active = FALSE;
-    if (s_heal && heal_ai) {
+    if (s_heal && heal_ai && !s_heal_src) {
         s_heal = FALSE;
         heal_ai_end();
         return;
@@ -772,8 +830,9 @@ void stroke_end(void)
     if (s_heal)
         heal_apply();
     {
-        static const char *fxn[6] = { "", "Blur Tool", "Sharpen Tool", "Smudge Tool", "Dodge Tool", "Burn Tool" };
-        u = undo_begin_target(s_heal ? "Spot Healing Brush" : s_hist ? "History Brush" : s_fx ? fxn[s_fx] :
+        static const char *fxn[8] = { "", "Blur Tool", "Sharpen Tool", "Smudge Tool", "Dodge Tool", "Burn Tool",
+                                      "Sponge Tool", "Sponge Tool" };
+        u = undo_begin_target(s_heal ? (s_heal_src ? "Healing Brush" : "Spot Healing Brush") : s_hist ? "History Brush" : s_fx ? fxn[s_fx] :
                               s_clone ? "Clone Stamp" : s_erase ? "Eraser" : "Brush Tool");
         s_hist = FALSE;
     }
@@ -789,5 +848,45 @@ void stroke_end(void)
         doc_mark_dirty(idx % doc->tw, idx / doc->tw);
     }
     ntouched = 0;
+    undo_commit(u);
+}
+
+/* ---- Ausbessern-Werkzeug: Auswahl mit Inhalt von (Versatz ox/oy) fuellen,
+ * Rand wie beim Reparatur-Pinsel angleichen ---- */
+void heal_patch(LONG ox, LONG oy)
+{
+    LONG x0, y0, x1, y1, tx, ty;
+    UndoRec *u;
+    if (!doc->hassel || (!ox && !oy) || !ensure_maps())
+        return;
+    if (!doc_target_is_mask())
+        doc_rasterize_text(doc->layers[doc->active]);
+    s_arr = doc_target();
+    x0 = doc->selx0 - 4; y0 = doc->sely0 - 4; x1 = doc->selx1 + 4; y1 = doc->sely1 + 4;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > doc->w) x1 = doc->w;
+    if (y1 > doc->h) y1 = doc->h;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    u = undo_begin_target("Patch Tool");
+    for (ty = y0 >> TILE_SHIFT; ty <= (y1 - 1) >> TILE_SHIFT; ty++)
+        for (tx = x0 >> TILE_SHIFT; tx <= (x1 - 1) >> TILE_SHIFT; tx++) {
+            LONG idx = ty * doc->tw + tx;
+            Tile *t = s_arr[idx];
+            undo_add(u, idx, t ? tile_clone(t) : NULL);
+            if (!t)
+                s_arr[idx] = tile_new();
+        }
+    hc_sel = TRUE;
+    heal_core(doc->selx0, doc->sely0, doc->selx1 - 1, doc->sely1 - 1, TRUE, ox, oy);
+    hc_sel = FALSE;
+    for (ty = y0 >> TILE_SHIFT; ty <= (y1 - 1) >> TILE_SHIFT; ty++)
+        for (tx = x0 >> TILE_SHIFT; tx <= (x1 - 1) >> TILE_SHIFT; tx++) {
+            Tile *t = s_arr[ty * doc->tw + tx];
+            if (t)
+                tile_update_flag(doc, t, tx, ty);
+            doc_mark_dirty(tx, ty);
+        }
     undo_commit(u);
 }

@@ -60,6 +60,8 @@ static BOOL grad_drag, cropping, shaping, quicksel, penning, texting;
 static float tb_x0, tb_y0;
 static float qs_lx, qs_ly;
 static float shp_x0, shp_y0, shp_x1, shp_y1;
+static BOOL patching;                   /* Ausbessern: Auswahl wird gezogen */
+static float pt_x0, pt_y0;
 
 static float grad_x0, grad_y0;
 static LONG mouse_x, mouse_y, pan_lx, pan_ly, drag_mode;
@@ -90,7 +92,8 @@ static BOOL in_canvas(LONG x, LONG y)
 static BOOL brush_tool(void)
 {
     return (tool == T_BRUSH || (tool == T_ERASER && eraser_mode != ERASER_MAGIC) || tool == T_CLONE ||
-            tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || tool == T_HEAL || tool == T_QUICKSEL) &&
+            tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || (tool == T_HEAL && heal_mode != 2) ||
+            tool == T_QUICKSEL) &&
            !space_down && !transform_active();
 }
 
@@ -269,6 +272,19 @@ static void shape_end_point(float dx, float dy)
     shp_y1 = dy;
 }
 
+/* Ausbessern: Rahmen der Auswahl an der Quellstelle zeigen */
+static void patch_preview(float dx, float dy)
+{
+    float ox = floorf(dx - pt_x0 + 0.5f), oy = floorf(dy - pt_y0 + 0.5f);
+    path_n = 0;
+    path_closed_preview = TRUE;
+    add_path_point(doc->selx0 + ox, doc->sely0 + oy);
+    add_path_point(doc->selx1 + ox, doc->sely0 + oy);
+    add_path_point(doc->selx1 + ox, doc->sely1 + oy);
+    add_path_point(doc->selx0 + ox, doc->sely1 + oy);
+    view_path_changed();
+}
+
 /* Vorschau als Pfad */
 static void shape_preview(void)
 {
@@ -388,7 +404,8 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
     switch (t) {
     case T_BRUSH: case T_ERASER: case T_CLONE: case T_BLUR: case T_DODGE: case T_GRADIENT: case T_BUCKET:
     case T_HISTBRUSH: case T_HEAL:
-        if (!(t == T_BRUSH && (qual & QUAL_ALT)) && !(t == T_CLONE && (qual & QUAL_ALT)) && locked(LOCK_PIXELS))
+        if (!(t == T_BRUSH && (qual & QUAL_ALT)) && !((t == T_CLONE || t == T_HEAL) && (qual & QUAL_ALT)) &&
+            locked(LOCK_PIXELS))
             return;
         break;
     case T_MOVE:
@@ -444,8 +461,34 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         painting = TRUE;
         break;
     case T_HEAL:
+        if (heal_mode == 2) {
+            /* Ausbessern: in die Auswahl klicken und auf saubere Stelle ziehen */
+            LONG ix = (LONG)floorf(dx), iy = (LONG)floorf(dy);
+            if (!doc->hassel || ix < 0 || iy < 0 || ix >= doc->w || iy >= doc->h || !doc->sel[iy * doc->w + ix]) {
+                status_message(doc->hassel ? "Drag from inside the selection" : "Select the area to repair first");
+                break;
+            }
+            pt_x0 = dx;
+            pt_y0 = dy;
+            patching = TRUE;
+            patch_preview(dx, dy);
+            break;
+        }
         if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
-        heal_begin(dx, dy);
+        if (heal_mode == 1) {
+            if (qual & QUAL_ALT) {
+                heal_set_source(dx, dy);
+                status_message("Healing source set");
+                ui_draw_options();
+                break;
+            }
+            if (!heal_has_source()) {
+                status_message("Alt+click to define a source point first");
+                break;
+            }
+            heal_brush_begin(dx, dy);
+        } else
+            heal_begin(dx, dy);
         painting = TRUE;
         break;
     case T_BLUR:
@@ -667,6 +710,8 @@ static void mouse_move(void)
             qs_ly = dy;
             selection_changed();
         }
+    } else if (patching) {
+        patch_preview(dx, dy);
     } else if (shaping) {
         guides_snap_pt(&dx, &dy);
         shape_end_point(dx, dy);
@@ -767,6 +812,17 @@ static void mouse_up(void)
     if (quicksel) {
         quicksel = FALSE;
         selection_changed();
+    }
+    if (patching) {
+        LONG ox = (LONG)floorf(scr2docx(mouse_x) - pt_x0 + 0.5f), oy = (LONG)floorf(scr2docy(mouse_y) - pt_y0 + 0.5f);
+        patching = FALSE;
+        cancel_path();
+        if (ox || oy) {
+            busy(TRUE);
+            heal_patch(ox, oy);
+            busy(FALSE);
+            after_edit();
+        }
     }
     if (shaping) {
         float ex = scr2docx(mouse_x), ey = scr2docy(mouse_y);
@@ -1398,7 +1454,7 @@ void do_command(LONG c)
     /* Waehrend die Maustaste zieht (Strich, Verschieben, Transformieren ...) nur
      * Ansichtsbefehle: Undo oder Ebenenbefehle mitten im Strich tauschen Kacheln,
      * die der Strich noch haelt (Absturz). */
-    if ((painting || moving || tf_dragging || lq_dragging || grad_drag || shaping ||
+    if ((painting || moving || tf_dragging || lq_dragging || grad_drag || shaping || patching ||
          marquee_drag || lasso_drag || quicksel || cropping || texting) && !view_cmd(c))
         return;
 

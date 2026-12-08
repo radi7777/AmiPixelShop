@@ -849,7 +849,27 @@ void ui_draw_options(void)
         break; }
     case T_HISTBRUSH:
     case T_HEAL:
-        x = brush_button(x, y) + 12;
+        if (tool == T_HEAL) {
+            static const char *hm[3] = { "Spot", "Healing", "Patch" };
+            if (heal_mode == 2) {
+                brush_bx = -1000;
+                x = button_group(x, y, hm, 3, 0, heal_mode) + 16;
+                text(x, ty, doc && doc->hassel ? "Drag the selection onto a clean area - the selection is repaired from there" :
+                     "Select the area to repair first (any selection tool), then drag it onto a clean area", COL_DIM);
+                break;
+            }
+            x = brush_button(x, y) + 12;
+            x = button_group(x, y, hm, 3, 0, heal_mode) + 16;
+            if (heal_mode == 1) {
+                chk_x[0] = x;
+                x = checkbox(x, y, "Aligned", clone_aligned);
+                chk_w[0] = x - chk_x[0];
+                text(x + 18, ty, heal_has_source() ? "Paints the source texture, matched to the colours around it" :
+                     "Alt+click to define a source point first", COL_DIM);
+                break;
+            }
+        } else
+            x = brush_button(x, y) + 12;
         if (tool == T_HISTBRUSH) {
             opt_sliders[n_opt_sliders++] = &sl_opac;
             opt_sliders[n_opt_sliders++] = &sl_flow;
@@ -3180,6 +3200,13 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 ui_draw_options();
                 return TRUE;
             }
+        if (tool == T_HEAL)
+            for (i = 0; i < 3; i++)
+                if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && !(x >= brush_bx && x < brush_bx + 70)) {
+                    heal_mode = i;
+                    ui_draw_options();
+                    return TRUE;
+                }
         if (tool == T_BRUSH || tool == T_ERASER) {
             BOOL magic = tool == T_ERASER && eraser_mode == ERASER_MAGIC;
             for (i = 0; i < (tool == T_BRUSH ? 2 : 3); i++)
@@ -3328,8 +3355,11 @@ BOOL ui_mouse_down(LONG x, LONG y)
             clone_aligned = !clone_aligned;
             ui_draw_options();
         }
-        if (tool == T_HEAL && x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
-            heal_ai = !heal_ai;
+        if (tool == T_HEAL && heal_mode != 2 && x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
+            if (heal_mode == 1)
+                clone_aligned = !clone_aligned;
+            else
+                heal_ai = !heal_ai;
             ui_draw_options();
         }
         if (tool == T_BUCKET) {

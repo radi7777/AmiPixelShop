@@ -627,6 +627,11 @@ extern LONG retouch_strength, retouch_mode, toning_mode, toning_exposure;
 void stroke_begin_fx(float x, float y, LONG fx);
 void history_brush_begin(float x, float y);
 void heal_begin(float x, float y);
+extern LONG heal_mode;          /* 0 Spot, 1 Healing Brush, 2 Patch */
+void heal_set_source(float x, float y);
+BOOL heal_has_source(void);
+void heal_brush_begin(float x, float y);
+void heal_patch(LONG ox, LONG oy);
 
 /* paint.c: Kopierstempel */
 extern BOOL clone_aligned;
