@@ -2775,7 +2775,7 @@ static void cleanup(void)
     if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
 }
 
-/* nur Modi von 1024x600 bis 1920x1080 mit mindestens 24 Bit */
+/* nur Modi von 1024x600 bis 2560x1600 mit mindestens 24 Bit */
 static ULONG mode_filter(struct Hook *h, APTR req, ULONG id)
 {
     struct DimensionInfo di;
@@ -2784,10 +2784,10 @@ static ULONG mode_filter(struct Hook *h, APTR req, ULONG id)
         return FALSE;
     w = di.Nominal.MaxX - di.Nominal.MinX + 1;
     h2 = di.Nominal.MaxY - di.Nominal.MinY + 1;
-    return w >= 1024 && h2 >= 600 && w <= 1920 && h2 <= 1080 && di.MaxDepth >= 24;
+    return w >= 1024 && h2 >= 600 && w <= 2560 && h2 <= 1600 && di.MaxDepth >= 24;
 }
 
-/* Bildschirmmodus waehlen: RTG, ab 24 Bit, hoechstens 1920x1080 */
+/* Bildschirmmodus waehlen: RTG, ab 24 Bit, hoechstens 2560x1600 */
 static ULONG ask_screenmode(struct Screen *on, ULONG initial)
 {
     static struct Hook filter;
@@ -2798,9 +2798,9 @@ static ULONG ask_screenmode(struct Screen *on, ULONG initial)
     if (!AslBase && !(AslBase = OpenLibrary("asl.library", 39)))
         return INVALID_ID;
     sm = AllocAslRequestTags(ASL_ScreenModeRequest,
-        ASLSM_TitleText, (ULONG)"AmiPixelShop: Screen Mode (max. 1920 x 1080)",
+        ASLSM_TitleText, (ULONG)"AmiPixelShop: Screen Mode (max. 2560 x 1600)",
         ASLSM_MinWidth, 1024, ASLSM_MinHeight, 600,
-        ASLSM_MaxWidth, 1920, ASLSM_MaxHeight, 1080,
+        ASLSM_MaxWidth, 2560, ASLSM_MaxHeight, 1600,
         ASLSM_MinDepth, 24,
         ASLSM_FilterFunc, (ULONG)&filter,
         ASLSM_InitialDisplayID, initial,
@@ -2823,7 +2823,7 @@ static BOOL mode_size(ULONG id, LONG *w, LONG *h)
         return FALSE;
     *w = di.Nominal.MaxX - di.Nominal.MinX + 1;
     *h = di.Nominal.MaxY - di.Nominal.MinY + 1;
-    return *w <= 1920 && *h <= 1080;
+    return *w <= 2560 && *h <= 1600;
 }
 
 /* eigenen Bildschirm samt Fenster und Hintergrundpuffer oeffnen */
@@ -2927,8 +2927,8 @@ static BOOL open_display(void)
         UnlockPubScreen(NULL, wb);
         goto open;
     }
-    SW = wb->Width > 1920 ? 1920 : wb->Width;
-    SH = wb->Height > 1080 ? 1080 : wb->Height;
+    SW = wb->Width > 2560 ? 2560 : wb->Width;
+    SH = wb->Height > 1600 ? 1600 : wb->Height;
     if (P96Base) {
         bidtags[0].ti_Tag = P96BIDTAG_NominalWidth;  bidtags[0].ti_Data = SW;
         bidtags[1].ti_Tag = P96BIDTAG_NominalHeight; bidtags[1].ti_Data = SH;
