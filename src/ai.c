@@ -1850,7 +1850,8 @@ void ai_overlay(void)
             text(fx + 5, y + 8, "Describe what to generate (optional)", COL_DIM);
         gfx_noclip();
         bar_button(fx + fw + 8, y + 5, 96, "Generate", TRUE);
-        bar_button(x + w - 36, y + 5, 28, "x", FALSE);
+        bar_button(x + w - 36, y + 5, 28, "", FALSE);
+        uicon(x + w - 28, y + 11, UI_X, COL_TEXT);
     } else if (BAR_NOSEL) {
         bar_button(x + 8, y + 5, 132, "Select Subject", FALSE);
         bar_button(x + 148, y + 5, 144, "Remove Background", FALSE);

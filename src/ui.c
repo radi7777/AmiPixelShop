@@ -260,27 +260,6 @@ static void layer_fill_changed(void)
 }
 static Slider sl_lfill = { "Fill:", &layer_fill_pct, 0, 100, "%", FALSE, layer_fill_changed };
 
-/* kleine Symbole 12x12 fuer die Sperr-Knoepfe */
-static const char *lock_icons[4][12] = {
-    { "##..##..##..", "##..##..##..", "..##..##..##", "..##..##..##", "##..##..##..", "##..##..##..",
-      "..##..##..##", "..##..##..##", "##..##..##..", "##..##..##..", "..##..##..##", "..##..##..##" },
-    { "..........##", ".........###", "........###.", ".......###..", "......###...", ".....###....",
-      "....##......", "...###......", "..####......", ".#####......", ".####.......", "##.........." },
-    { ".....##.....", "....####....", ".....##.....", ".....##.....", ".#...##...#.", "############",
-      "############", ".#...##...#.", ".....##.....", ".....##.....", "....####....", ".....##....." },
-    { "...######...", "..##....##..", "..#......#..", "..#......#..", ".##########.", ".##########.",
-      ".####..####.", ".####..####.", ".#####.####.", ".##########.", ".##########.", "............" },
-};
-
-static void draw_icon12(LONG x, LONG y, const char **ic, ULONG c)
-{
-    LONG i, j;
-    for (j = 0; j < 12; j++)
-        for (i = 0; i < 12; i++)
-            if (ic[j][i] == '#')
-                pset(x + i, y + j, c);
-}
-
 static LONG ly_locky;
 static Slider sl_tol   = { "Tolerance:", &wand_tol, 0, 255, "", FALSE, nop_changed };
 static void text_size_changed(void) { text_refresh(); }
@@ -492,10 +471,7 @@ static LONG checkbox(LONG x, LONG y, const char *label, BOOL on)
     frame(x, cy, 13, 13, 0xFF6A6A6A);
     if (on) {
         /* Haken */
-        line(x + 3, cy + 6, x + 5, cy + 9, COL_TEXT);
-        line(x + 5, cy + 9, x + 10, cy + 3, COL_TEXT);
-        line(x + 3, cy + 7, x + 5, cy + 10, COL_TEXT);
-        line(x + 5, cy + 10, x + 10, cy + 4, COL_TEXT);
+        uicon(x + 1, cy + 1, UI_CHECK, COL_TEXT);
     }
     return text(x + 19, y + (OPT_H - FONT_H) / 2, label, COL_TEXT);
 }
@@ -1790,17 +1766,11 @@ static void draw_text_thumb(LONG x, LONG y)
     icon(x + 6, y + 6, T_TEXT, 0xFFFFFFFF);
 }
 
-static const char *eye_icon[7] = {
-    "....######....", "..##......##..", ".#....##....#.", "#....####....#",
-    ".#....##....#.", "..##......##..", "....######...."
-};
 
 /* kleines Dreieck nach unten (Aufklapp-Symbol) */
 static void down_arrow(LONG x, LONG y, ULONG c)
 {
-    LONG i;
-    for (i = 0; i < 4; i++)
-        fill(x + i, y + i, 7 - 2 * i, 1, c);
+    uicon(x - 2, y - 3, UI_DROP, c);
 }
 
 /* Ziehen in der Ebenenliste */
@@ -1836,26 +1806,13 @@ static LONG row_layer(LONG row) { return row >= 0 && row < ndisp ? disp[row] : -
 
 static LONG layer_indent(Layer *l) { return l->depth * 12 + (l->clip ? 14 : 0); }
 
-/* Ordner fuer Gruppen */
-static void draw_folder(LONG x, LONG y, ULONG c)
-{
-    fill(x, y + 2, 7, 2, c);
-    frame(x, y + 4, 18, 13, c);
-    fill(x + 1, y + 5, 16, 1, c);
-}
 
 /* Symbol der Korrekturebene: Kreis halb schwarz, halb weiss */
 static void draw_adjust_thumb(LONG x, LONG y)
 {
-    LONG i, j;
     fill(x - 1, y - 1, 30, 30, 0xFF606060);
     frame(x - 1, y - 1, 30, 30, COL_LINE);
-    for (j = 0; j < 20; j++)
-        for (i = 0; i < 20; i++) {
-            LONG dx = 2 * i - 19, dy = 2 * j - 19;
-            if (dx * dx + dy * dy <= 400)
-                pset(x + 4 + i, y + 4 + j, i + j < 20 ? 0xFFFFFFFF : 0xFF202020);
-        }
+    uicon(x + 3, y + 3, UI_ADJ_THUMB, 0xFFFFFFFF);
 }
 
 static void draw_layers_tab(LONG y)
@@ -1883,7 +1840,7 @@ static void draw_layers_tab(LONG y)
         BOOL on = bits[i] == LOCK_ALL ? (al->lock & LOCK_ALL) == LOCK_ALL : (al->lock & bits[i]) != 0;
         fill(bx, ly_locky, 22, 20, on ? COL_TOOLSEL : COL_PANEL);
         frame(bx, ly_locky, 22, 20, on ? 0xFF6A8AC0 : COL_LINE);
-        draw_icon12(bx + 5, ly_locky + 4, lock_icons[i], on ? 0xFFFFFFFF : COL_DIM);
+        uicon(bx + 4, ly_locky + 3, UI_LOCK_ALPHA + i, on ? 0xFFFFFFFF : COL_DIM);
     }
     layer_fill_pct = (al->fill * 100 + 127) / 255;
     sl_lfill.tw = 20;
@@ -1894,7 +1851,7 @@ static void draw_layers_tab(LONG y)
 
     build_disp();
     for (i = 0; i < ndisp; i++) {
-        LONG li = row_layer(i), ry = ly_list + i * ROW_H, k, j, ind;
+        LONG li = row_layer(i), ry = ly_list + i * ROW_H, ind;
         Layer *l = doc->layers[li];
         if (ry + ROW_H > ly_foot)
             break;
@@ -1905,21 +1862,13 @@ static void draw_layers_tab(LONG y)
         fill(px + 1, ry, 28, ROW_H - 1, li == doc->active ? 0xFF345A90 : COL_PANEL);
         fill(px + 29, ry, 1, ROW_H - 1, COL_LINE);
         if (l->visible)
-            for (j = 0; j < 7; j++)
-                for (k = 0; k < 14; k++)
-                    if (eye_icon[j][k] == '#')
-                        pset(px + 8 + k, ry + 15 + j, COL_TEXT);
+            uicon(px + 7, ry + 10, UI_EYE, COL_TEXT);
         if (l->kind == LK_GROUP) {
             /* Auf/Zu-Dreieck und Ordner */
             ULONG c = li == doc->active ? 0xFFFFFFFF : COL_TEXT;
             LONG tx = px + 36 + ind, ty = ry + 13;
-            if (l->collapsed)
-                for (k = 0; k < 5; k++)
-                    fill(tx + k, ty + k, 1, 10 - 2 * k, c);
-            else
-                for (k = 0; k < 5; k++)
-                    fill(tx + k, ty + 2 + k, 10 - 2 * k, 1, c);
-            draw_folder(px + 50 + ind, ry + 9, c);
+            uicon(tx - 1, ty - 1, l->collapsed ? UI_CHEV_RIGHT : UI_CHEV_DOWN, c);
+            uicon(px + 50 + ind, ry + 8, UI_FOLDER, c);
             if (l->mask)
                 draw_mask_thumb(l, px + 72 + ind, ry + 4);
             if (li == doc->active && doc_target_is_mask() && !doc->qmask)
@@ -1927,10 +1876,7 @@ static void draw_layers_tab(LONG y)
         } else {
             if (l->clip) {          /* Schnittmaske: Pfeil nach unten */
                 ULONG c = li == doc->active ? 0xFFFFFFFF : COL_DIM;
-                LONG ax = px + 30 + ind - 6, ay = ry + 10;
-                fill(ax, ay, 1, 12, c);
-                fill(ax, ay + 11, 6, 1, c);
-                fill(ax + 3, ay + 9, 1, 5, c);
+                uicon(px + 30 + ind - 13, ry + 9, UI_CLIP, c);
             }
             if (l->kind == LK_ADJUST)
                 draw_adjust_thumb(px + 36 + ind, ry + 4);
@@ -1942,10 +1888,7 @@ static void draw_layers_tab(LONG y)
                 draw_mask_thumb(l, px + 78 + ind, ry + 4);
                 if (!l->mask_unlink) {      /* Kette: Maske mit Ebene verknuepft */
                     ULONG c = li == doc->active ? 0xFFFFFFFF : COL_DIM;
-                    LONG cx = px + 68 + ind, cy = ry + 10;
-                    frame(cx, cy, 5, 7, c);
-                    frame(cx, cy + 6, 5, 7, c);
-                    fill(cx + 2, cy + 4, 1, 5, c);
+                    uicon(px + 65 + ind, ry + 12, UI_LINK, c);
                 }
             }
             if (li == doc->active && !doc->qmask)   /* was wird bearbeitet: Ebene oder Maske */
@@ -1954,7 +1897,7 @@ static void draw_layers_tab(LONG y)
         if (l->fx)          /* ausgeblendet (Hide All Effects): grau */
             text_bold(SW - 26, ry + 4, "fx", l->fx->hidden ? COL_DIM : li == doc->active ? 0xFFFFFFFF : COL_TEXT);
         if (l->lock)
-            draw_icon12(SW - 26, ry + 20, lock_icons[3], li == doc->active ? 0xFFFFFFFF : COL_DIM);
+            uicon(SW - 26, ry + 20, UI_LOCK_SMALL, li == doc->active ? 0xFFFFFFFF : COL_DIM);
         {
             LONG nx = (l->kind == LK_GROUP ? (l->mask ? px + 108 : px + 76) : l->mask ? px + 114 : px + 72) + ind;
             gfx_clip(nx, ry, l->fx ? SW - 30 : SW, ry + ROW_H);
@@ -1981,26 +1924,14 @@ static void draw_layers_tab(LONG y)
 
     fill(px + 1, ly_foot, PANEL_W - 1, 26, COL_PANELHD);
     fill(px + 1, ly_foot, PANEL_W - 1, 1, COL_LINE);
-    button(SW - 184, ly_foot + 4, 26, 18, "", FALSE);   /* neue Gruppe */
-    draw_folder(SW - 180, ly_foot + 3, COL_TEXT);
-    button(SW - 154, ly_foot + 4, 26, 18, "", FALSE);   /* neue Korrekturebene */
-    {
-        LONG i2, j2;
-        for (j2 = 0; j2 < 12; j2++)
-            for (i2 = 0; i2 < 12; i2++) {
-                LONG dx = 2 * i2 - 11, dy = 2 * j2 - 11;
-                if (dx * dx + dy * dy <= 132)
-                    pset(SW - 147 + i2, ly_foot + 7 + j2, i2 + j2 < 12 ? COL_TEXT : 0xFF202020);
-            }
+    {   /* wie PhotoCraft: Gruppe, Korrekturebene, Stil, Maske, neue Ebene, loeschen */
+        static const LONG fx_[6] = { 184, 154, 124, 94, 64, 34 };
+        static const LONG fi[6] = { UI_NEW_GROUP, UI_ADJ, UI_FX, UI_MASK, UI_NEW_LAYER, UI_TRASH };
+        for (i = 0; i < 6; i++) {
+            button(SW - fx_[i], ly_foot + 4, 26, 18, "", FALSE);
+            uicon(SW - fx_[i] + 5, ly_foot + 5, fi[i], COL_TEXT);
+        }
     }
-    button(SW - 124, ly_foot + 4, 26, 18, "fx", FALSE);
-    button(SW - 94, ly_foot + 4, 26, 18, "", FALSE);    /* Maske hinzufuegen */
-    frame(SW - 88, ly_foot + 7, 14, 12, COL_TEXT);
-    fill(SW - 83, ly_foot + 11, 4, 4, COL_TEXT);
-    fill(SW - 84, ly_foot + 12, 6, 2, COL_TEXT);
-    fill(SW - 82, ly_foot + 10, 2, 6, COL_TEXT);
-    button(SW - 64, ly_foot + 4, 26, 18, "+", FALSE);
-    button(SW - 34, ly_foot + 4, 26, 18, "-", FALSE);
     sprintf(buf, doc->nlayers == 1 ? "%ld layer" : "%ld layers", (long)doc->nlayers);
     text(px + 10, ly_foot + 4, buf, COL_DIM);
 }
@@ -2778,7 +2709,7 @@ void ui_draw_tab(void)
         fill(x, y, w, TAB_H - 1, d == doc ? COL_PANEL : 0xFF333333);
         fill(x + w - 1, y, 1, TAB_H - 1, COL_LINE);
         text(x + 10, y + 3, buf, d == doc ? COL_TEXT : COL_DIM);
-        text(x + w - 20, y + 3, "×", COL_DIM);
+        uicon(x + w - 21, y + (TAB_H - 12) / 2, UI_X, COL_DIM);
         x += w;
     }
     tabx[ndocs] = x;
@@ -3029,13 +2960,10 @@ static void drop_draw(Drop *d)
             if ((it->cmd == CMD_TASKBAR && ai_taskbar) || (it->cmd == CMD_UPD_AUTO && upd_auto) ||
                 (it->cmd == CMD_RULERS && rulers_on) || (it->cmd == CMD_QUICKMASK && doc && doc->qmask) || (it->cmd == CMD_GUIDES_SHOW && guides_show) ||
                 (it->cmd == CMD_GUIDES_SNAP && guides_snap) || (it->cmd == CMD_GUIDES_LOCK && guides_lock)) {   /* Haekchen */
-                line(d->x + 7, y + 11, d->x + 10, y + 14, c);
-                line(d->x + 10, y + 14, d->x + 15, y + 6, c);
+                uicon(d->x + 5, y + 5, UI_CHECK, c);
             }
             if (it->sub) {          /* Pfeil nach rechts */
-                LONG ax = d->x + d->w - 16, ay = y + 7, k;
-                for (k = 0; k < 4; k++)
-                    fill(ax + k, ay + k, 1, 9 - 2 * k, c);
+                uicon(d->x + d->w - 18, y + 5, UI_CHEV_RIGHT, c);
             } else if (it->key[0])
                 text(d->x + d->w - 14 - text_width(it->key), y + 2, it->key, en ? COL_DIM : 0xFF767676);
         }

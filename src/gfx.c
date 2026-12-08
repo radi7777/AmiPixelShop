@@ -249,6 +249,18 @@ void icon(LONG x, LONG y, LONG id, ULONG c)
         icon_draw(x, y, icon16[id], 16, c);
 }
 
+/* Oberflaechen-Icon (Groesse je Icon, siehe assets/icons/ui_map.txt) */
+void uicon(LONG x, LONG y, LONG id, ULONG c)
+{
+    if (id >= 0 && id < UI_COUNT)
+        icon_draw(x, y, ui_alpha + ui_off[id], ui_size[id], c);
+}
+
+LONG uicon_size(LONG id)
+{
+    return id >= 0 && id < UI_COUNT ? ui_size[id] : 0;
+}
+
 /* 20 x 20 (Werkzeugleiste) */
 void icon_big(LONG x, LONG y, LONG id, ULONG c)
 {
