@@ -12,7 +12,8 @@
 #include <proto/exec.h>
 #include "apx.h"
 
-ULONG inv_tab[256];             /* 2^16 / n, fuer Division per Multiplikation */
+ULONG inv_tab[256];             /* ceil(2^16 / n): (Summe * inv) >> 16 ist bei gleicher Farbe exakt */
+static ULONG inv_tab_r[256];    /* round(2^16 / n): fuer die Mischmodi (mit Rundung und Begrenzung) */
 
 /* Schachbrett-Tabellen: grau * (1 - a) je Alpha, schon auf alle drei Kanaele
  * verteilt (fuer die Assembler-Anzeige) */
@@ -31,9 +32,11 @@ void (*blur_v)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_v_asm;
 void pixel_init(void)
 {
     LONG i;
-    inv_tab[0] = 0;
-    for (i = 1; i < 256; i++)
-        inv_tab[i] = (65536 + i / 2) / i;
+    inv_tab[0] = inv_tab_r[0] = 0;
+    for (i = 1; i < 256; i++) {
+        inv_tab[i] = (65536 + i - 1) / i;   /* aufrunden: 255 bleibt 255 (vorher FF -> FE) */
+        inv_tab_r[i] = (65536 + i / 2) / i;
+    }
     for (i = 0; i < 256; i++) {
         /* W3C Soft Light: D(x) = x <= 0.25 ? ((16x - 12)x + 4)x : sqrt(x) */
         float x = i / 255.0f, dv = x <= 0.25f ? ((16.0f * x - 12.0f) * x + 4.0f) * x : sqrtf(x);
@@ -325,7 +328,7 @@ static void NAME(ULONG *d, const ULONG *s, LONG n, ULONG op)                    
             continue;                                                           \
         }                                                                       \
         ar = as + DIV255(ab * (255 - as));                                      \
-        inv = ab ? inv_tab[ab] * 255 : 0;  /* premul -> straight */             \
+        inv = ab ? inv_tab_r[ab] * 255 : 0;  /* premul -> straight */             \
         out = ar << 24;                                                         \
         for (sh = 0; sh < 24; sh += 8) {                                        \
             LONG cs = (p >> sh) & 0xFF, qc = (q >> sh) & 0xFF;                  \
@@ -427,7 +430,7 @@ static void bl_nonsep(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode)
         q = d[i];
         ab = q >> 24;
         ar = as + DIV255(ab * (255 - as));
-        inv = ab ? inv_tab[ab] * 255 : 0;
+        inv = ab ? inv_tab_r[ab] * 255 : 0;
         for (k = 0; k < 3; k++) {
             LONG sh = 16 - 8 * k, qc = (q >> sh) & 0xFF;
             cs[k] = (p >> sh) & 0xFF;
