@@ -213,6 +213,8 @@ typedef struct Doc {
     UBYTE gvert[MAX_GUIDES];    /* 1 = senkrecht (x), 0 = waagerecht (y) */
     BOOL qmask;                 /* Maskierungsmodus (Quick Mask): Malen wirkt auf qlayer->mask */
     Layer *qlayer;              /* nur dafuer: unsichtbare Ebene, deren Maske die Auswahl haelt */
+    BOOL ruler_on;              /* Messlinie des Lineals (Dokumentpixel) */
+    LONG rx0, ry0, rx1, ry1;
 } Doc;
 
 extern Doc *doc;                /* aktives Dokument */
@@ -534,7 +536,7 @@ BOOL move_active(void);
 void move_nudge(LONG dx, LONG dy);
 
 /* ---- Oberflaeche (ui.c) ---- */
-enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP,
+enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP, T_RULER,
        T_BRUSH, T_CLONE, T_HISTBRUSH, T_HEAL, T_ERASER, T_GRADIENT, T_BUCKET, T_BLUR, T_DODGE, T_PEN, T_TEXT, T_TYPEMASK, T_SHAPE, T_HAND, T_ZOOM, T_COUNT };
 
 /* tools.c: Verlauf und Fuellwerkzeug */
@@ -631,6 +633,17 @@ void path_stroke(void);
 void path_draw_thumb(LONG x, LONG y, LONG w, LONG h, ULONG c);
 extern void (*view_pen_overlay)(void);
 BOOL doc_rotate(LONG deg, BOOL fh, BOOL fv, const char *name);
+BOOL doc_straighten(float deg);
+/* ruler.c */
+void ruler_overlay(void);
+float ruler_angle(void);
+float ruler_length(void);
+void ruler_down(float dx, float dy, LONG sx, LONG sy, BOOL shift);
+void ruler_move(float dx, float dy, BOOL shift);
+void ruler_up(void);
+void ruler_clear(void);
+BOOL ruler_straighten(void);
+void ruler_info(char *s);
 void sel_color_range(ULONG rgb, LONG fuzz, BOOL invert);
 BOOL sel_grow_similar(BOOL similar, LONG tol);
 void edit_stroke(void);
@@ -813,7 +826,7 @@ enum {
     CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
     CMD_QUICKMASK, CMD_TF_SELECTION,
-    CMD_DEFINE_PATTERN,
+    CMD_DEFINE_PATTERN, CMD_RULER_STRAIGHTEN,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

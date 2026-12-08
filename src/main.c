@@ -56,7 +56,7 @@ static UWORD *blank_ptr;
 static BOOL ptr_hidden;
 
 /* Interaktion */
-static BOOL painting, panning, space_down, lasso_drag, marquee_drag, poly_active, picking;
+static BOOL painting, panning, space_down, lasso_drag, marquee_drag, poly_active, picking, ruling;
 static BOOL grad_drag, cropping, shaping, quicksel, penning, texting;
 static float tb_x0, tb_y0;
 static float qs_lx, qs_ly;
@@ -755,6 +755,10 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         picking = TRUE;
         pick_color(mouse_x, mouse_y);
         break;
+    case T_RULER:
+        ruler_down(dx, dy, mouse_x, mouse_y, (qual & QUAL_SHIFT) != 0);
+        ruling = TRUE;
+        break;
     case T_HAND:
         panning = TRUE;
         pan_lx = mouse_x;
@@ -801,6 +805,8 @@ static void mouse_move(void)
         move_pending = TRUE;
     } else if (picking)
         pick_color(mouse_x, mouse_y);
+    else if (ruling)
+        ruler_move(dx, dy, tf_shift);
     else if (panning) {
         view_pan(mouse_x - pan_lx, mouse_y - pan_ly);
         pan_lx = mouse_x;
@@ -925,6 +931,10 @@ static void mouse_up(void)
         ui_draw_tab();
     }
     picking = FALSE;
+    if (ruling) {
+        ruler_up();
+        ruling = FALSE;
+    }
     panning = FALSE;
     if (quicksel) {
         quicksel = FALSE;
@@ -1255,7 +1265,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
     case 'M': ui_set_tool(tool == T_RECT ? T_ELLIPSE : T_RECT); break;
     case 'l': if (tool != T_LASSO && tool != T_POLY && tool != T_MAGNETIC) ui_set_tool(T_LASSO); break;
     case 'L': ui_set_tool(tool == T_LASSO ? T_POLY : tool == T_POLY ? T_MAGNETIC : T_LASSO); break;
-    case 'i': ui_set_tool(T_EYEDROP); break;
+    case 'i': if (tool != T_EYEDROP && tool != T_RULER) ui_set_tool(T_EYEDROP); break;
+    case 'I': ui_set_tool(tool == T_EYEDROP ? T_RULER : T_EYEDROP); break;
     case 'c': ui_set_tool(T_CROP); break;
     case 'p': ui_set_tool(T_PEN); break;
     case 'u': ui_set_tool(T_SHAPE); break;
@@ -2118,6 +2129,20 @@ void do_command(LONG c)
             remember_sel();
             sel_load(which, op == 1 ? SEL_ADD : op == 2 ? SEL_SUB : op == 3 ? SEL_ISECT : SEL_NEW, inv != 0);
             selection_changed();
+        }
+        break; }
+    case CMD_RULER_STRAIGHTEN: {
+        BOOL r;
+        if (painting || moving)
+            break;
+        finish_interaction();
+        busy(TRUE);
+        r = ruler_straighten();
+        busy(FALSE);
+        if (r) {
+            selection_changed();
+            ui_draw_all();
+            view_inval_all();
         }
         break; }
     case CMD_DEFINE_PATTERN:

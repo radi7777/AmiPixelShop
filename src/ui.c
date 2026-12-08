@@ -26,7 +26,7 @@ static const char *tool_names[T_COUNT] = {
     "Move Tool (V)", "Rectangular Marquee (M)", "Elliptical Marquee (M)",
     "Single Row Marquee", "Single Column Marquee",
     "Lasso Tool (L)", "Polygonal Lasso (L)", "Magnetic Lasso (L)", "Quick Selection Tool (W)", "Magic Wand (W)",
-    "Selection Brush (W)", "Crop Tool (C)", "Eyedropper (I)",
+    "Selection Brush (W)", "Crop Tool (C)", "Eyedropper (I)", "Ruler Tool (I)",
     "Brush Tool (B)", "Clone Stamp Tool (S)", "History Brush Tool (Y)", "Spot Healing Brush Tool (J)", "Eraser Tool (E)", "Gradient Tool (G)",
     "Paint Bucket Tool (G)", "Blur Tool (R)", "Dodge Tool (O)", "Pen Tool (P)", "Horizontal Type Tool (T)", "Horizontal Type Mask Tool (T)", "Shape Tool (U)", "Hand Tool (H)", "Zoom Tool (Z)"
 };
@@ -1114,6 +1114,17 @@ void ui_draw_options(void)
     case T_EYEDROP:
         text(x, ty, "Sample: All Layers   (Brush Tool: Alt+click)", COL_DIM);
         break;
+    case T_RULER: {
+        static const char *b1[1] = { "Straighten" }, *b2[1] = { "Clear" };
+        char s[128];
+        ruler_info(s);
+        x = text(x, ty, s, COL_TEXT) + 24;
+        if (doc && doc->ruler_on) {
+            x = button_group(x, y, b1, 1, 0, -1);
+            x = button_group(x, y, b2, 1, 1, -1);
+        } else
+            gb_w[0] = gb_w[1] = 0;
+        break; }
     default:
         text(x, ty, "Not implemented yet", COL_DIM);
         break;
@@ -1143,6 +1154,7 @@ static LONG tool_group(LONG t)
     case T_RECT: case T_ELLIPSE: case T_ROW: case T_COL: return T_RECT;
     case T_LASSO: case T_POLY: case T_MAGNETIC: return T_LASSO;
     case T_QUICKSEL: case T_WAND: case T_SELBRUSH: return T_QUICKSEL;
+    case T_EYEDROP: case T_RULER: return T_EYEDROP;
     case T_GRADIENT: case T_BUCKET: return T_GRADIENT;
     case T_TEXT: case T_TYPEMASK: return T_TEXT;
     }
@@ -1231,6 +1243,7 @@ static const char *tool_desc[T_COUNT] = {
     "Paints the selection with a brush (Alt: subtract)",
     "Crops the image or extends the canvas",
     "Picks a color from the image",
+    "Measures distance and angle; straightens the image",
     "Paints with the foreground color",
     "Paints with pixels copied from another spot (Alt+click: source)",
     "Paints back an earlier state from the History panel",
@@ -3263,6 +3276,17 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 ui_draw_options();
                 return TRUE;
             }
+        if (tool == T_RULER && doc && doc->ruler_on) {
+            if (x >= gb_x[0] && x < gb_x[0] + gb_w[0]) {
+                do_command(CMD_RULER_STRAIGHTEN);
+                return TRUE;
+            }
+            if (x >= gb_x[1] && x < gb_x[1] + gb_w[1]) {
+                ruler_clear();
+                view_flush();
+                return TRUE;
+            }
+        }
         if (tool == T_CLONE)
             for (i = 0; i < 2; i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && !(x >= brush_bx && x < brush_bx + 70)) {

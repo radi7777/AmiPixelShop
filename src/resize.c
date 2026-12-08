@@ -529,6 +529,39 @@ Doc *doc_duplicate(void)
     return d;
 }
 
+/* Lineal > Straighten: um deg (Uhrzeigersinn) drehen und mittig auf das
+ * groesste achsparallele Rechteck im gedrehten Bild zuschneiden */
+BOOL doc_straighten(float deg)
+{
+    float a = deg * 3.14159265f / 180.0f, sa = fabsf(sinf(a)), ca = fabsf(cosf(a));
+    float w = (float)doc->w, h = (float)doc->h, wr, hr;
+    BOOL wl = w >= h;
+    float sl = wl ? w : h, ss = wl ? h : w;
+    LONG nw, nh;
+    BOOL r;
+    if (ss <= 2.0f * sa * ca * sl || fabsf(sa - ca) < 1e-6f) {
+        float x = 0.5f * ss;
+        wr = wl ? x / sa : x / ca;
+        hr = wl ? x / ca : x / sa;
+    } else {
+        float c2 = ca * ca - sa * sa;
+        wr = (w * ca - h * sa) / c2;
+        hr = (h * ca - w * sa) / c2;
+    }
+    nw = (LONG)floorf(wr - 1.0f);       /* 1 px Rand: keine angeschnittenen Ecken */
+    nh = (LONG)floorf(hr - 1.0f);
+    if (nw < 1) nw = 1;
+    if (nh < 1) nh = 1;
+    rot_exact = FALSE;
+    rot_c = cosf(a);
+    rot_s = sinf(a);
+    rot_fh = rot_fv = FALSE;
+    rot_on = TRUE;
+    r = replace(build(doc, nw, nh, FALSE, 0, 0), "Straighten");
+    rot_on = FALSE;
+    return r;
+}
+
 /* Image > Image Rotation: deg im Uhrzeigersinn, dazu Spiegeln der Flaeche */
 BOOL doc_rotate(LONG deg, BOOL fh, BOOL fv, const char *name)
 {
