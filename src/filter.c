@@ -1322,6 +1322,49 @@ static Filter *adj_filter(LONG cmd)
     return NULL;
 }
 
+/* Korrekturwerte aus einer Datei: nur echte Korrekturen, Werte in den Reglergrenzen,
+ * Kurven mit 2..16 steigenden Punkten (sonst Division durch 0 / Stapelueberlauf) */
+void adjust_sanitize(AdjInfo *a)
+{
+    Filter *f = NULL;
+    LONG i, k, c;
+    for (i = 0; i < 8; i++)
+        if (filters[i].cmd == a->cmd)
+            f = &filters[i];
+    if (!f) {
+        adjust_defaults(a, CMD_ADJ_BRICON);
+        return;
+    }
+    for (i = 0; i < f->n && i < 6; i++) {
+        if (a->v[i] < f->sl[i].min) a->v[i] = f->sl[i].min;
+        if (a->v[i] > f->sl[i].max) a->v[i] = f->sl[i].max;
+    }
+    for (c = 0; c < 3; c++) {
+        LONG *l = a->lv[c];
+        if (l[1] == 0)
+            continue;           /* Kanal neutral */
+        for (k = 0; k < 5; k++) {
+            if (l[k] < 0) l[k] = 0;
+            if (l[k] > 255 && k != 1) l[k] = 255;
+        }
+        if (l[1] < 10) l[1] = 10;
+        if (l[1] > 999) l[1] = 999;
+    }
+    for (c = 0; c < 4; c++) {
+        Curve *cv = &a->curves[c];
+        BOOL bad = cv->n < 2 || cv->n > CURVE_MAXPTS;
+        for (k = 0; !bad && k < cv->n; k++)
+            if (cv->x[k] < 0 || cv->x[k] > 255 || cv->y[k] < 0 || cv->y[k] > 255 ||
+                (k && cv->x[k] <= cv->x[k - 1]))
+                bad = TRUE;
+        if (bad) {
+            cv->n = 2;
+            cv->x[0] = cv->y[0] = 0;
+            cv->x[1] = cv->y[1] = 255;
+        }
+    }
+}
+
 const char *adjust_name(LONG cmd)
 {
     Filter *f = adj_filter(cmd);

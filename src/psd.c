@@ -621,6 +621,7 @@ static Doc *parse(Rd *r, char *err)
         }
         if (rc->has_fx && l->kind == LK_PIXEL && (l->fx = AllocVec(sizeof(LayerFx), MEMF_ANY))) {
             *l->fx = rc->fx;
+            fx_sanitize(l->fx);
             if (l->fx->st_size < 1)
                 l->fx->st_size = 3;
         }

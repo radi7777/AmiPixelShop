@@ -115,8 +115,11 @@ static void upd_worker(void)
             net_free(&r);
         }
     }
-    if (j->stage == 0 && !j->ok) {
-        if (!net_https(UPD_HOST, "GET", UPD_PATH, "Accept: application/vnd.github+json\r\n", NULL, 0, &r, &j->ctl)) {
+    if (j->stage == 0) {
+        /* Dropbox hat geantwortet: fertig. Sonst GitHub fragen. Nie das Paket laden. */
+        if (j->ok)
+            ;
+        else if (!net_https(UPD_HOST, "GET", UPD_PATH, "Accept: application/vnd.github+json\r\n", NULL, 0, &r, &j->ctl)) {
             strcpy(j->err, r.err);
         } else {
             const char *js = (const char *)r.body;
@@ -248,7 +251,8 @@ static BOOL get_line(const UBYTE **p, const UBYTE *end, char *dst, LONG max)
 
 static BOOL safe_name(const char *n)
 {
-    if (!n[0] || n[0] == '/' || strchr(n, ':') || strstr(n, "..") || strlen(n) > 100)
+    /* "//" heisst unter AmigaDOS "Elternverzeichnis" */
+    if (!n[0] || n[0] == '/' || strchr(n, ':') || strstr(n, "..") || strstr(n, "//") || strlen(n) > 100)
         return FALSE;
     return TRUE;
 }
@@ -383,15 +387,36 @@ static BOOL install(const UBYTE *data, LONG len, char *err)
         strcpy(path2, path);
         strcat(path2, ".new");
         if (!Rename(path2, path)) {
+            LONG k;
+            /* zurueckrollen: keine halb erneuerte Installation */
+            for (k = i; k >= 0; k--) {
+                strcpy(path, dir);
+                AddPart(path, names[k], sizeof(path) - 8);
+                strcpy(path2, path);
+                strcat(path2, ".old");
+                if (k < i)
+                    DeleteFile(path);
+                Rename(path2, path);
+            }
+            for (k = i; k < nf; k++) {
+                strcpy(path, dir);
+                AddPart(path, names[k], sizeof(path) - 8);
+                strcat(path, ".new");
+                DeleteFile(path);
+            }
             strcpy(err, "Cannot replace the program files");
             return FALSE;
         }
         SetProtection(path, 0);     /* rwed */
+    }
+    /* alles erneuert: Sicherungen loeschen, nur die vom Programm bleibt */
+    for (i = 0; i < nf; i++)
         if (strcmp(names[i], UPD_EXE)) {
-            strcat(path, ".old");    /* Sicherung nur vom Programm behalten */
+            strcpy(path, dir);
+            AddPart(path, names[i], sizeof(path) - 8);
+            strcat(path, ".old");
             DeleteFile(path);
         }
-    }
     return TRUE;
 
 fail:

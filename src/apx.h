@@ -503,6 +503,8 @@ extern AdjInfo *adj_curves_target;
 
 /* filter.c: Korrekturebenen */
 void adjust_defaults(AdjInfo *a, LONG cmd);
+void adjust_sanitize(AdjInfo *a);   /* Werte aus einer Datei pruefen */
+void fx_sanitize(LayerFx *f);
 void adjust_apply(const AdjInfo *a, ULONG *p, LONG n);
 BOOL adjust_dialog(AdjInfo *a, void (*preview)(void));
 const char *adjust_name(LONG cmd);

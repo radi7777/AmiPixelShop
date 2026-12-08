@@ -2998,6 +2998,8 @@ BOOL ui_menu_open(void)
 void status_message(const char *msg)
 {
     strncpy(status_msg, msg, sizeof(status_msg) - 1);
+    if (!bb || !win || !doc)
+        return;                 /* ohne Oberflaeche (CONVERT, FILTERTEST ...) */
     ui_draw_status();
 }
 

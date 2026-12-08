@@ -372,7 +372,11 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
             ULONG v[5];
             char *comp, *raw;
             int rawlen = 0;
-            if (!rd(fh, v, 20) || !(comp = malloc(v[4])))
+            if (!rd(fh, v, 20))
+                break;
+            /* Groesse pruefen, bevor w*h*4 ueberlaufen kann */
+            if (!v[2] || !v[3] || v[2] > 32768 || v[3] > 32768 || v[2] * v[3] > 0x1000000 ||
+                !v[4] || v[4] > 0x4000000 || !(comp = malloc(v[4])))
                 break;
             if (!rd(fh, comp, v[4])) {
                 free(comp);
@@ -418,14 +422,18 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
             l->pass = (UBYTE)v[2];
             l->collapsed = (UBYTE)v[3];
         } else if (tag == TAG_ADJ && len == ADJINFO_V1) {
+            if (l->adj)
+                FreeVec(l->adj);        /* doppelter Abschnitt */
             if ((l->adj = AllocVec(sizeof(AdjInfo), MEMF_ANY | MEMF_CLEAR))) {
                 if (!rd(fh, l->adj, ADJINFO_V1))
                     break;
+                adjust_sanitize(l->adj);
             } else
                 Seek(fh, len, OFFSET_CURRENT);
         } else if (tag == TAG_ALVL && len == sizeof(((AdjInfo *)0)->lv) && l->adj) {
             if (!rd(fh, l->adj->lv, len))
                 break;
+            adjust_sanitize(l->adj);
         } else if (tag == TAG_FLLK && len == 8) {
             ULONG v[2];
             if (!rd(fh, v, 8))
@@ -433,15 +441,20 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
             l->fill = (UBYTE)v[0];
             l->lock = (UBYTE)(v[1] & LOCK_ALL);
         } else if (tag == TAG_LFX && len == sizeof(LayerFx)) {
+            if (l->fx)
+                FreeVec(l->fx);         /* doppelter Abschnitt */
             if ((l->fx = AllocVec(sizeof(LayerFx), MEMF_ANY))) {
                 if (!rd(fh, l->fx, sizeof(LayerFx)))
                     break;
+                fx_sanitize(l->fx);
             } else
                 Seek(fh, len, OFFSET_CURRENT);
         } else if (tag == TAG_TMAT && len == 16 && l->text) {
             if (!rd(fh, l->text->m, 16))
                 break;
         } else if (tag == TAG_TEXT && (len == TEXTINFO_V3 || len == TEXTINFO_V1 || len == TEXTINFO_V2)) {
+            if (l->text)
+                FreeVec(l->text);       /* doppelter Abschnitt */
             if ((l->text = AllocVec(sizeof(TextInfo), MEMF_ANY | MEMF_CLEAR))) {
                 if (!rd(fh, l->text, len))
                     break;
@@ -744,12 +757,18 @@ static Layer *single_layer(Doc *d)
 {
     Layer *found = NULL;
     LONG i;
-    for (i = 0; i < d->nlayers; i++)
-        if (d->layers[i]->visible && d->layers[i]->opacity) {
-            if (found || d->layers[i]->opacity != 255)
+    for (i = 0; i < d->nlayers; i++) {
+        Layer *l = d->layers[i];
+        if (l->depth)
+            return NULL;            /* Gruppen: ueber das Komposit */
+        if (l->visible && l->opacity) {
+            /* nur reine Pixel: Maske, Fill und Ebenenstil sieht man nur im Komposit */
+            if (found || l->opacity != 255 || l->kind != LK_PIXEL || l->fill != 255 ||
+                (l->mask && l->mask_on) || (l->fx && fx_active(l->fx)))
                 return NULL;
-            found = d->layers[i];
+            found = l;
         }
+    }
     return found;
 }
 
@@ -1357,14 +1376,14 @@ typedef struct Tif {
 
 static ULONG tf16(const Tif *t, LONG o)
 {
-    if (o < 0 || o + 2 > t->len)
+    if (o < 0 || o > t->len - 2)    /* ohne Addition: kein Ueberlauf */
         return 0;
     return t->le ? t->d[o] | t->d[o + 1] << 8 : t->d[o] << 8 | t->d[o + 1];
 }
 
 static ULONG tf32(const Tif *t, LONG o)
 {
-    if (o < 0 || o + 4 > t->len)
+    if (o < 0 || o > t->len - 4)
         return 0;
     return t->le ? (ULONG)t->d[o] | (ULONG)t->d[o + 1] << 8 | (ULONG)t->d[o + 2] << 16 | (ULONG)t->d[o + 3] << 24
                  : (ULONG)t->d[o] << 24 | (ULONG)t->d[o + 1] << 16 | (ULONG)t->d[o + 2] << 8 | t->d[o + 3];
@@ -1373,15 +1392,18 @@ static ULONG tf32(const Tif *t, LONG o)
 /* Wert i eines Tags (SHORT oder LONG, inline oder ab Offset) */
 static ULONG tif_val(const Tif *t, LONG ent, LONG i)
 {
-    ULONG type = tf16(t, ent + 2), cnt = tf32(t, ent + 4);
-    LONG sz = type == 3 ? 2 : 4, o = cnt * sz <= 4 ? ent + 8 : (LONG)tf32(t, ent + 8);
-    if ((ULONG)i >= cnt)
+    ULONG type = tf16(t, ent + 2), cnt = tf32(t, ent + 4), off;
+    ULONG sz = type == 3 ? 2 : type == 1 ? 1 : 4, o = cnt <= 4 / sz ? (ULONG)ent + 8 : tf32(t, ent + 8);
+    if (i < 0 || (ULONG)i >= cnt || (ULONG)i > 0x10000000UL)
         return 0;
+    off = o + (ULONG)i * sz;
+    if (off < o || off > 0x7FFFFFF0UL)
+        return 0;               /* Offset ausserhalb: Ueberlauf */
     if (type == 3)
-        return tf16(t, o + i * 2);
+        return tf16(t, (LONG)off);
     if (type == 1)
-        return o + i < t->len ? t->d[o + i] : 0;
-    return tf32(t, o + i * 4);
+        return (LONG)off < t->len ? t->d[off] : 0;
+    return tf32(t, (LONG)off);
 }
 
 /* LZW (TIFF 6: MSB zuerst, fruehes Umschalten); liefert erzeugte Bytes */

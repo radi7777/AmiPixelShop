@@ -25,6 +25,28 @@ struct Library *AmiSSLMasterBase;
 struct Library *AmiSSLBase;
 struct Library *AmiSSLExtBase;
 
+/* Die Bibliotheksbasen oben sind global, gelten aber nur fuer den Task, der sie
+ * geoeffnet hat. KI- und Update-Prozess duerfen deshalb nie gleichzeitig im Netz
+ * sein: eine Anfrage nach der anderen. */
+static struct SignalSemaphore net_sem;
+static volatile BOOL net_sem_ok;
+
+static BOOL net_lock(NetCtl *ctl)
+{
+    Forbid();
+    if (!net_sem_ok) {
+        InitSemaphore(&net_sem);
+        net_sem_ok = TRUE;
+    }
+    Permit();
+    while (!AttemptSemaphore(&net_sem)) {
+        if (ctl && ctl->cancel)
+            return FALSE;
+        Delay(5);
+    }
+    return TRUE;
+}
+
 /* Speicher ueber exec statt malloc: die Anfrage laeuft in einem eigenen
  * Prozess, und malloc von libnix ist nicht fuer mehrere Tasks gedacht */
 void *net_alloc(LONG n)
@@ -128,12 +150,13 @@ static BOOL wait_sock(LONG s, BOOL wr, NetCtl *ctl, LONG *idle)
     }
 }
 
-/* Chunked-Transfer-Encoding an Ort und Stelle aufloesen */
+/* Chunked-Transfer-Encoding an Ort und Stelle aufloesen; -1 = abgeschnitten
+ * oder ungueltig (der abschliessende 0-Chunk fehlt) */
 static LONG dechunk(UBYTE *b, LONG n)
 {
     LONG i = 0, o = 0;
     while (i < n) {
-        LONG sz = 0;
+        LONG sz = 0, nd = 0;
         while (i < n) {
             UBYTE c = b[i];
             if (c >= '0' && c <= '9') sz = sz * 16 + c - '0';
@@ -141,17 +164,23 @@ static LONG dechunk(UBYTE *b, LONG n)
             else if (c >= 'A' && c <= 'F') sz = sz * 16 + c - 'A' + 10;
             else break;
             i++;
+            if (++nd > 7)
+                return -1;
         }
+        if (!nd)
+            return -1;
         while (i < n && b[i] != '\n')
             i++;
         i++;
-        if (sz == 0 || i + sz > n)
-            break;
+        if (sz == 0)
+            return o;
+        if (sz > n - i)
+            return -1;
         memmove(b + o, b + i, sz);
         o += sz;
         i += sz + 2;
     }
-    return o;
+    return -1;
 }
 
 static BOOL ieq(const char *a, const char *b, LONG n)  /* ohne Gross/klein */
@@ -198,6 +227,10 @@ BOOL net_https(const char *host, const char *method, const char *path,
     BOOL ok = FALSE;
 
     memset(r, 0, sizeof(*r));
+    if (!net_lock(ctl)) {
+        seterr(r, "Cancelled", NULL);
+        return FALSE;
+    }
     if (!ssl_open(r))
         goto out;
 
@@ -341,6 +374,15 @@ BOOL net_https(const char *host, const char *method, const char *path,
         memmove(buf, buf + hl, bl);
         if (chunked)
             bl = dechunk(buf, bl);
+        else {
+            const char *cl = find_hdr((char *)buf, (char *)p, "Content-Length");
+            if (cl && atol(cl) > bl)
+                bl = -1;
+        }
+        if (bl < 0) {
+            seterr(r, "Incomplete answer (connection lost)", NULL);
+            goto out;
+        }
         buf[bl] = 0;
         r->body = buf;
         r->len = bl;
@@ -361,6 +403,7 @@ out:
     if (s >= 0)
         CloseSocket(s);
     ssl_close();
+    ReleaseSemaphore(&net_sem);
     return ok;
 }
 

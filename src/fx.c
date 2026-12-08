@@ -362,3 +362,25 @@ void fx_clear(void)
     fx_set(l, NULL);
     undo_commit(u);
 }
+
+/* Werte aus einer Datei (.aps, PSD) auf die Dialoggrenzen begrenzen: negative
+ * Groessen ergaeben einen negativen Effektrand (Lesen ausserhalb des Puffers) */
+static LONG fx_clamp(LONG v, LONG lo, LONG hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+void fx_sanitize(LayerFx *f)
+{
+    f->sh_on = f->sh_on != 0;
+    f->gl_on = f->gl_on != 0;
+    f->st_on = f->st_on != 0;
+    f->sh_opacity = fx_clamp(f->sh_opacity, 0, 100);
+    f->sh_angle = fx_clamp(f->sh_angle, -180, 180);
+    f->sh_dist = fx_clamp(f->sh_dist, 0, 100);
+    f->sh_size = fx_clamp(f->sh_size, 0, 100);
+    f->gl_opacity = fx_clamp(f->gl_opacity, 0, 100);
+    f->gl_size = fx_clamp(f->gl_size, 0, 100);
+    f->st_size = fx_clamp(f->st_size, 1, 50);
+    f->st_opacity = fx_clamp(f->st_opacity, 0, 100);
+}

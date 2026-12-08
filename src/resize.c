@@ -184,11 +184,16 @@ static void rotate_img(const ULONG *src, LONG sw, LONG sh, ULONG *dst, LONG dw, 
 /* scale = TRUE: Bildgroesse, sonst Arbeitsflaeche mit Versatz (ox, oy) */
 static Doc *build(Doc *s, LONG nw, LONG nh, BOOL scale, LONG ox, LONG oy)
 {
-    Doc *d = doc_new(nw, nh, DOC_EMPTY);
+    Doc *d;
     ULONG *src = NULL, *dst = NULL;
     LONG i;
     float kx = (float)nw / s->w, ky = (float)nh / s->h;
-    if (!d)
+    /* Obergrenze wie beim Laden; sonst laeuft nw * nh * 4 ueber */
+    if (nw < 1 || nh < 1 || nw > 16000 || nh > 16000) {
+        status_message("The image would be too large (max. 16000 x 16000 px)");
+        return NULL;
+    }
+    if (!(d = doc_new(nw, nh, DOC_EMPTY)))
         return NULL;
     layer_free(d->layers[0], d);
     d->nlayers = 0;
