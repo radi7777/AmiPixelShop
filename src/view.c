@@ -149,6 +149,29 @@ void view_inval_all(void)
 
 /* ---- Anzeige ---- */
 
+/* Maskierungsmodus: nicht ausgewaehlte Bereiche rot (50 %) ueberlagern */
+static void qmask_row(ULONG *d, LONG dy, LONG i, LONG ie)
+{
+    Tile **m = doc->qlayer->mask;
+    LONG row = (dy >> TILE_SHIFT) * doc->tw, off = (dy & TILE_MASK) << TILE_SHIFT;
+    if (i < docsx0) i = docsx0;
+    if (ie > docsx1) ie = docsx1;
+    for (; i < ie; i++) {
+        LONG dx = xmap[i];
+        const Tile *t = m[row + (dx >> TILE_SHIFT)];
+        ULONG a, p, r, g, b;
+        if (!t || (a = 255 - (t->px[off | (dx & TILE_MASK)] & 0xFF)) == 0)
+            continue;
+        a = (a + 1) >> 1;       /* 0..128 */
+        p = d[i];
+        r = (p >> 16) & 0xFF; g = (p >> 8) & 0xFF; b = p & 0xFF;
+        r += ((255 - r) * a) >> 8;
+        g -= (g * a) >> 8;
+        b -= (b * a) >> 8;
+        d[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+}
+
 static void display(LONG x0, LONG y0, LONG x1, LONG y1)
 {
     LONG sy;
@@ -201,6 +224,8 @@ static void display(LONG x0, LONG y0, LONG x1, LONG y1)
         }
         for (; i < ie; i++)
             d[i] = COL_PASTE;
+        if (doc->qmask && doc->qlayer && doc->qlayer->mask)
+            qmask_row(d, dy, x0 - cvx, ie);
     }
 }
 

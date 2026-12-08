@@ -147,7 +147,8 @@ static const MenuItem m_select[] = {
     { "Color Range...", "", CMD_COLOR_RANGE }, { "Subject", "", CMD_SEL_SUBJECT }, SEP,
     SUB("Modify", m_modify), { "Grow", "", CMD_SEL_GROW_SIM }, { "Similar", "", CMD_SEL_SIMILAR }, SEP,
     { "Load Selection...", "", CMD_SEL_LOAD }, { "Save Selection", "", CMD_SEL_SAVE },
-    { "Delete Saved Selections", "", CMD_SEL_SAVED_CLEAR }, END };
+    { "Delete Saved Selections", "", CMD_SEL_SAVED_CLEAR }, SEP,
+    { "Edit in Quick Mask Mode", "Q", CMD_QUICKMASK }, END };
 static const MenuItem m_fblur[] = {
     { "Average", "", CMD_FLT_AVERAGE }, { "Blur", "", CMD_FLT_BLUR }, { "Blur More", "", CMD_FLT_BLURMORE },
     { "Box Blur...", "", CMD_FLT_BOX }, { "Gaussian Blur...", "", CMD_FLT_GAUSS },
@@ -1892,7 +1893,7 @@ static void draw_layers_tab(LONG y)
             draw_folder(px + 50 + ind, ry + 9, c);
             if (l->mask)
                 draw_mask_thumb(l, px + 72 + ind, ry + 4);
-            if (li == doc->active && doc_target_is_mask())
+            if (li == doc->active && doc_target_is_mask() && !doc->qmask)
                 frame(px + 70 + ind, ry + 2, 32, 32, 0xFFFFFFFF);
         } else {
             if (l->clip) {          /* Schnittmaske: Pfeil nach unten */
@@ -1918,7 +1919,7 @@ static void draw_layers_tab(LONG y)
                     fill(cx + 2, cy + 4, 1, 5, c);
                 }
             }
-            if (li == doc->active)          /* was wird bearbeitet: Ebene oder Maske */
+            if (li == doc->active && !doc->qmask)   /* was wird bearbeitet: Ebene oder Maske */
                 frame((doc_target_is_mask() ? px + 76 : px + 34) + ind, ry + 2, 32, 32, 0xFFFFFFFF);
         }
         if (l->fx)          /* ausgeblendet (Hide All Effects): grau */
@@ -2737,7 +2738,7 @@ void ui_draw_tab(void)
             if (d->colors && !doc_target_is_mask())
                 color_depth_name(d->colors, cd);
             else
-                strcpy(cd, doc_target_is_mask() ? "Layer Mask/8" : "RGB/8");
+                strcpy(cd, d->qmask ? "Quick Mask/8" : doc_target_is_mask() ? "Layer Mask/8" : "RGB/8");
             sprintf(buf, "%.80s%s @ %s (%.40s, %.40s)", doc_title_of(d), d->modified ? "*" : "",
                     z, d->layers[d->active]->name, cd);
         }
@@ -2997,7 +2998,7 @@ static void drop_draw(Drop *d)
                 fill(d->x + 1, y, d->w - 2, 22, COL_ACCENT);
             text(d->x + 22, y + 2, it->label, c);
             if ((it->cmd == CMD_TASKBAR && ai_taskbar) || (it->cmd == CMD_UPD_AUTO && upd_auto) ||
-                (it->cmd == CMD_RULERS && rulers_on) || (it->cmd == CMD_GUIDES_SHOW && guides_show) ||
+                (it->cmd == CMD_RULERS && rulers_on) || (it->cmd == CMD_QUICKMASK && doc && doc->qmask) || (it->cmd == CMD_GUIDES_SHOW && guides_show) ||
                 (it->cmd == CMD_GUIDES_SNAP && guides_snap) || (it->cmd == CMD_GUIDES_LOCK && guides_lock)) {   /* Haekchen */
                 line(d->x + 7, y + 11, d->x + 10, y + 14, c);
                 line(d->x + 10, y + 14, d->x + 15, y + 6, c);

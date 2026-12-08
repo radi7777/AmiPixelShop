@@ -211,6 +211,8 @@ typedef struct Doc {
     LONG nguides;               /* Hilfslinien: Lage in Dokumentpixeln */
     LONG guide[MAX_GUIDES];
     UBYTE gvert[MAX_GUIDES];    /* 1 = senkrecht (x), 0 = waagerecht (y) */
+    BOOL qmask;                 /* Maskierungsmodus (Quick Mask): Malen wirkt auf qlayer->mask */
+    Layer *qlayer;              /* nur dafuer: unsichtbare Ebene, deren Maske die Auswahl haelt */
 } Doc;
 
 extern Doc *doc;                /* aktives Dokument */
@@ -374,6 +376,9 @@ BOOL mask_dense(Layer *l);
 void mask_compact(Doc *d, Layer *l);
 void doc_masks_compact(void);
 BOOL doc_target_is_mask(void);
+Layer *doc_target_layer(void);  /* Ebene des Ziels (im Maskierungsmodus doc->qlayer) */
+BOOL qmask_enter(void);         /* Auswahl -> Maske (Q) */
+void qmask_exit(void);          /* Maske -> Auswahl; Protokolleintraege der Maske entfallen */
 ULONG mask_gray(ULONG rgb);     /* Farbe -> Grauwert fuer die Maske (0xRRGGBB) */
 Tile *tile_new_gray(ULONG gray);
 enum { MASK_REVEAL_ALL, MASK_HIDE_ALL, MASK_REVEAL_SEL };
@@ -777,6 +782,7 @@ enum {
     CMD_FLT_CLOUDS, CMD_FLT_DIFFCLOUDS, CMD_FLT_OILPAINT, CMD_FLT_WIND, CMD_FLT_SOLARIZE, CMD_FLT_DIFFUSE,
     CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
+    CMD_QUICKMASK,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

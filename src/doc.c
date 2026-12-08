@@ -196,7 +196,12 @@ ULONG mask_gray(ULONG rgb)
 
 BOOL doc_target_is_mask(void)
 {
-    return doc->edit_mask && doc->layers[doc->active]->mask != NULL;
+    return doc->qmask || (doc->edit_mask && doc->layers[doc->active]->mask != NULL);
+}
+
+Layer *doc_target_layer(void)
+{
+    return doc->qmask ? doc->qlayer : doc->layers[doc->active];
 }
 
 /* Masken sparsam: eine fehlende Maskenkachel ist ganz weiss (zeigt alles).
@@ -240,7 +245,7 @@ void doc_masks_compact(void)
 
 Tile **doc_target(void)
 {
-    Layer *l = doc->layers[doc->active];
+    Layer *l = doc_target_layer();
     if (doc_target_is_mask()) {
         mask_dense(l);          /* Bearbeiten braucht jede Kachel */
         return l->mask;
@@ -579,6 +584,8 @@ void doc_free(Doc *d)
     }
     for (i = 0; i < d->nlayers; i++)
         layer_free(d->layers[i], d);
+    if (d->qlayer)
+        layer_free(d->qlayer, d);
     if (d->flat) FreeVec(d->flat);
     if (d->flatflag) FreeVec(d->flatflag);
     if (d->dirty) FreeVec(d->dirty);
@@ -1350,7 +1357,7 @@ UndoRec *undo_begin_path(const char *name)
 
 UndoRec *undo_begin_target(const char *name)
 {
-    UndoRec *u = undo_begin(doc->layers[doc->active], name);
+    UndoRec *u = undo_begin(doc_target_layer(), name);
     if (u)
         u->on_mask = doc_target_is_mask();
     return u;
@@ -2437,4 +2444,114 @@ LONG doc_layer_at(LONG x, LONG y, BOOL group)
 void span_unpremul(const ULONG *s, ULONG *d, LONG n)
 {
     unpremul(s, d, n);
+}
+
+/* ---- Maskierungsmodus (Quick Mask) ----
+ * Die Auswahl wird zur Maske einer unsichtbaren Ebene (doc->qlayer); Malen, Fuellen
+ * und Filter wirken darauf wie auf eine Ebenenmaske (weiss = ausgewaehlt). Beim
+ * Verlassen wird die Maske wieder zur Auswahl; ihre Protokolleintraege entfallen. */
+
+BOOL qmask_enter(void)
+{
+    LONG tx, ty, x, y;
+    Layer *l;
+    if (doc->qmask)
+        return TRUE;
+    if (!(l = layer_new(doc, "Quick Mask")))
+        return FALSE;
+    if (!(l->mask = AllocVec(doc->tw * doc->th * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR))) {
+        layer_free(l, doc);
+        return FALSE;
+    }
+    for (ty = 0; ty < doc->th; ty++)
+        for (tx = 0; tx < doc->tw; tx++) {
+            Tile *t = tile_new_gray(doc->hassel ? 0 : 255);
+            if (!t) {
+                layer_free(l, doc);
+                return FALSE;
+            }
+            l->mask[ty * doc->tw + tx] = t;
+            if (!doc->hassel)
+                continue;
+            for (y = 0; y < TILE_SIZE; y++) {
+                LONG gy = (ty << TILE_SHIFT) + y;
+                const UBYTE *s;
+                if (gy >= doc->h)
+                    break;
+                s = doc->sel + gy * doc->w + (tx << TILE_SHIFT);
+                for (x = 0; x < TILE_SIZE && (tx << TILE_SHIFT) + x < doc->w; x++)
+                    t->px[(y << TILE_SHIFT) | x] = 0xFF000000 | (s[x] * 0x010101);
+            }
+        }
+    if (doc->qlayer)
+        layer_free(doc->qlayer, doc);
+    doc->qlayer = l;
+    doc->qmask = TRUE;
+    sel_none();
+    return TRUE;
+}
+
+/* Protokolleintraege einer Ebene entfernen (auch im Redo-Zweig) */
+static void undo_purge_layer(Layer *l)
+{
+    UndoRec *r = doc->uhead, *nx;
+    while (r) {
+        nx = r->next;
+        if (r->layer == l) {
+            if (r->prev)
+                r->prev->next = r->next;
+            else
+                doc->uhead = r->next;
+            if (r->next) {
+                r->next->prev = r->prev;
+                if (!r->chain)
+                    r->next->chain = FALSE;
+            }
+            if (doc->ucur == r)
+                doc->ucur = r->prev;
+            r->next = r->prev = NULL;
+            doc->ucount--;
+            free_chain(r);
+        }
+        r = nx;
+    }
+}
+
+void qmask_exit(void)
+{
+    LONG tx, ty, x, y;
+    BOOL full = TRUE;
+    Layer *l = doc->qlayer;
+    if (!doc->qmask)
+        return;
+    doc->qmask = FALSE;
+    if (!l || !l->mask)
+        return;
+    for (ty = 0; ty < doc->th; ty++)
+        for (tx = 0; tx < doc->tw; tx++) {
+            const Tile *t = l->mask[ty * doc->tw + tx];
+            for (y = 0; y < TILE_SIZE; y++) {
+                LONG gy = (ty << TILE_SHIFT) + y;
+                UBYTE *s;
+                if (gy >= doc->h)
+                    break;
+                s = doc->sel + gy * doc->w + (tx << TILE_SHIFT);
+                for (x = 0; x < TILE_SIZE && (tx << TILE_SHIFT) + x < doc->w; x++) {
+                    UBYTE v = t ? t->px[(y << TILE_SHIFT) | x] & 0xFF : 255;
+                    s[x] = v;
+                    if (v != 255)
+                        full = FALSE;
+                }
+            }
+        }
+    if (full) {                 /* nichts maskiert: keine Auswahl */
+        memset(doc->sel, 0, doc->w * doc->h);
+        doc->hassel = FALSE;
+    } else
+        sel_update_bounds();
+    undo_purge_layer(l);
+    layer_free(l, doc);
+    doc->qlayer = NULL;
+    if (doc->hist_src > doc->ucount)
+        doc->hist_src = 0;
 }

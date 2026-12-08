@@ -130,6 +130,33 @@ static BOOL view_cmd(LONG c)
            (c >= CMD_RULERS && c <= CMD_GUIDE_NEW);
 }
 
+/* Befehle, die im Maskierungsmodus bleiben (wirken auf die Maske oder nur auf die Ansicht) */
+static BOOL qmask_keeps(LONG c)
+{
+    return view_cmd(c) || c == CMD_ABOUT || c == CMD_TOOLBAR || c == CMD_SCREENMODE || c == CMD_TASKBAR ||
+           c == CMD_AI_SETTINGS || c == CMD_AI_KEY || c == CMD_UPD_CHECK || c == CMD_UPD_AUTO ||
+           c == CMD_NEW || c == CMD_OPEN || c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_QUIT ||
+           c == CMD_CLOSE || c == CMD_CLOSE_ALL || c == CMD_NEXT_DOC || c == CMD_EXPORT_IFF ||
+           c == CMD_UNDO || c == CMD_REDO || c == CMD_FILL_FG || c == CMD_FILL_BG || c == CMD_ERASE ||
+           c == CMD_EDIT_FILL || c == CMD_EDIT_STROKE ||
+           (c >= CMD_SEL_ALL && c <= CMD_SMOOTH) || c == CMD_RESELECT ||
+           c == CMD_COLOR_RANGE || c == CMD_SEL_GROW_SIM || c == CMD_SEL_SIMILAR ||
+           c == CMD_SEL_SAVE || c == CMD_SEL_LOAD || c == CMD_SEL_SAVED_CLEAR ||
+           (c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || (c >= CMD_ADJ2_FIRST && c <= CMD_ADJ2_LAST) ||
+           (c >= CMD_FLT2_FIRST && c <= CMD_FLT2_LAST);
+}
+
+static void selection_changed(void);
+static void redraw_all(void);
+
+/* nach Betreten/Verlassen des Maskierungsmodus: Ameisen, Bild, Panels, Titel */
+static void qmask_changed(void)
+{
+    selection_changed();
+    view_inval_all();
+    redraw_all();
+}
+
 static LONG mode_from_qual(UWORD qual)
 {
     BOOL sh = (qual & QUAL_SHIFT) != 0, al = (qual & QUAL_ALT) != 0;
@@ -346,6 +373,12 @@ static void adj_preview(void)
 static BOOL locked(LONG what)
 {
     Layer *l = doc->layers[doc->active];
+    if (doc->qmask) {           /* Maskierungsmodus: nur die Maske wird bemalt */
+        if (!(what & LOCK_POS))
+            return FALSE;
+        status_message("Not available in Quick Mask mode - press Q to leave it");
+        return TRUE;
+    }
     if (l->kind == LK_GROUP && what == LOCK_POS) {
         /* Gruppe verschieben: keine Ebene darin darf in der Lage gesperrt sein */
         LONG k, top = doc->active;
@@ -401,6 +434,12 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
     if ((t == T_MOVE || ((qual & QUAL_CMD) && t != T_HAND && t != T_ZOOM && t != T_PEN)) &&
         guides_grab(mouse_x, mouse_y))
         return;
+
+    /* Maskierungsmodus: Werkzeuge, die Ebenen anlegen oder verschieben, gehen nicht */
+    if (doc->qmask && (t == T_MOVE || t == T_CROP || t == T_TEXT || t == T_SHAPE)) {
+        status_message("Not available in Quick Mask mode - press Q to leave it");
+        return;
+    }
 
     switch (t) {
     case T_BRUSH: case T_ERASER: case T_CLONE: case T_BLUR: case T_DODGE: case T_GRADIENT: case T_BUCKET:
@@ -1131,6 +1170,7 @@ static BOOL handle_key(UWORD code, UWORD qual)
     }
 
     switch (buf[0]) {
+    case 'q': do_command(CMD_QUICKMASK); break;
     case 'v': ui_set_tool(T_MOVE); break;
     case 'm': if (tool != T_RECT && tool != T_ELLIPSE) ui_set_tool(T_RECT); break;
     case 'M': ui_set_tool(tool == T_RECT ? T_ELLIPSE : T_RECT); break;
@@ -1458,6 +1498,12 @@ void do_command(LONG c)
     if ((painting || moving || tf_dragging || lq_dragging || grad_drag || shaping || patching ||
          marquee_drag || lasso_drag || quicksel || cropping || texting) && !view_cmd(c))
         return;
+
+    /* Maskierungsmodus: was nicht auf die Maske wirkt, verlaesst ihn zuerst */
+    if (doc->qmask && c != CMD_QUICKMASK && !qmask_keeps(c)) {
+        qmask_exit();
+        qmask_changed();
+    }
 
     /* gesperrte Ebene: Befehle, die Pixel oder Lage aendern */
     if (((c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || (c >= CMD_ADJ2_FIRST && c <= CMD_ADJ2_LAST) ||
@@ -2147,10 +2193,27 @@ void do_command(LONG c)
                 quit = TRUE;
         }
         break; }
+    case CMD_QUICKMASK:
+        finish_interaction();
+        if (doc->qmask)
+            qmask_exit();
+        else if (!qmask_enter()) {
+            status_message("Not enough memory");
+            break;
+        }
+        qmask_changed();
+        status_message(doc->qmask ? "Quick Mask: paint black to mask, white to select - Q to leave"
+                                  : "Quick Mask off");
+        break;
     case CMD_UNDO:
     case CMD_REDO: {
         /* am Anfang/Ende des Protokolls: Zustand vor/nach einer Groessenaenderung */
         Doc *to = NULL;
+        if (doc->qmask && ((c == CMD_UNDO && !doc->ucur && doc->size_prev) ||
+                           (c == CMD_REDO && !(doc->ucur ? doc->ucur->next : doc->uhead) && doc->size_next))) {
+            qmask_exit();       /* Groessenwechsel: die Maske passt nicht mehr */
+            qmask_changed();
+        }
         if (c == CMD_UNDO && !doc->ucur)
             to = doc->size_prev;
         else if (c == CMD_REDO && !(doc->ucur ? doc->ucur->next : doc->uhead))
