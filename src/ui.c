@@ -276,6 +276,7 @@ static Slider sl_texp = { "Exposure:", &toning_exposure, 1, 100, "%", FALSE, nop
 static Slider sl_tflow = { "Flow:", &toning_exposure, 1, 100, "%", FALSE, nop_changed };
 static Slider sl_metol = { "Tolerance:", &merase_tol, 0, 255, "", FALSE, nop_changed };
 static Slider sl_meopac = { "Opacity:", &merase_opacity, 1, 100, "%", FALSE, nop_changed };
+static Slider sl_bgtol = { "Tolerance:", &bgerase_tol, 0, 100, "%", FALSE, nop_changed };
 static Slider sl_sradius = { "Radius:", &shape_radius, 0, 500, "px", FALSE, nop_changed };
 static Slider sl_ssides = { "Sides:", &shape_sides, 3, 64, "", FALSE, nop_changed };
 /* Formen in der Optionsleiste (Reihenfolge wie Photoshop) */
@@ -436,7 +437,7 @@ static LONG mode_bx[4], mode_bw[4], zoom_b1x, zoom_b2x, chk_x[2], chk_w[2], tf_b
 static const char *aa_names[3] = { "Smooth", "Sharp", "None" };
 static LONG pen_bx[4], pen_bw[4], as_bx;
 LONG move_autosel, move_autogroup;
-static LONG gb_x[8], gb_w[8], sw_fill_x, sw_stroke_x;
+static LONG gb_x[12], gb_w[12], sw_fill_x, sw_stroke_x;
 
 /* kleines Farbfeld in der Optionsleiste */
 static LONG opt_swatch(LONG x, LONG y, const char *label, ULONG c, BOOL on, LONG *sx)
@@ -761,10 +762,27 @@ void ui_draw_options(void)
     switch (tool) {
     case T_BRUSH:
     case T_ERASER:
+        if (tool == T_ERASER && eraser_mode == ERASER_BG) {
+            /* Hintergrund-Radiergummi: Probe, Grenzen, Toleranz, Vordergrund schuetzen */
+            static const char *em[4] = { "Brush", "Pencil", "Magic", "Background" };
+            static const char *sm[3] = { "Continuous", "Once", "Swatch" };
+            static const char *lm[2] = { "Discontiguous", "Contiguous" };
+            x = brush_button(x, y) + 12;
+            x = button_group(x, y, em, 4, 0, eraser_mode) + 16;
+            text(x, ty, "Sampling:", COL_DIM);
+            x = button_group(x + text_width("Sampling:") + 6, y, sm, 3, 4, bgerase_sampling) + 12;
+            x = button_group(x, y, lm, 2, 7, bgerase_contig ? 1 : 0) + 16;
+            opt_sliders[n_opt_sliders++] = &sl_bgtol;
+            x = slider_draw(&sl_bgtol, x, ty) + 14;
+            chk_x[0] = x;
+            x = checkbox(x, y, "Protect Foreground Color", bgerase_protect);
+            chk_w[0] = x - chk_x[0];
+            break;
+        }
         if (tool == T_ERASER && eraser_mode == ERASER_MAGIC) {
             /* Magischer Radiergummi: wie Fuellwerkzeug, macht transparent */
-            static const char *em[3] = { "Brush", "Pencil", "Magic" };
-            x = button_group(x, y, em, 3, 0, eraser_mode) + 16;
+            static const char *em[4] = { "Brush", "Pencil", "Magic", "Background" };
+            x = button_group(x, y, em, 4, 0, eraser_mode) + 16;
             opt_sliders[n_opt_sliders++] = &sl_metol;
             opt_sliders[n_opt_sliders++] = &sl_meopac;
             for (i = 0; i < n_opt_sliders; i++)
@@ -787,8 +805,8 @@ void ui_draw_options(void)
             static const char *bm[2] = { "Brush", "Pencil" };
             x = button_group(x + 4, y, bm, 2, 0, brush_pencil ? 1 : 0);
         } else {
-            static const char *em[3] = { "Brush", "Pencil", "Magic" };
-            x = button_group(x + 4, y, em, 3, 0, eraser_mode);
+            static const char *em[4] = { "Brush", "Pencil", "Magic", "Background" };
+            x = button_group(x + 4, y, em, 4, 0, eraser_mode);
         }
         break;
     case T_CROP: {
@@ -3215,7 +3233,23 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 }
         if (tool == T_BRUSH || tool == T_ERASER) {
             BOOL magic = tool == T_ERASER && eraser_mode == ERASER_MAGIC;
-            for (i = 0; i < (tool == T_BRUSH ? 2 : 3); i++)
+            if (tool == T_ERASER && eraser_mode == ERASER_BG && !(x >= brush_bx && x < brush_bx + 70)) {
+                for (i = 4; i < 9; i++)
+                    if (x >= gb_x[i] && x < gb_x[i] + gb_w[i]) {
+                        if (i < 7)
+                            bgerase_sampling = i - 4;
+                        else
+                            bgerase_contig = i == 8;
+                        ui_draw_options();
+                        return TRUE;
+                    }
+                if (x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
+                    bgerase_protect = !bgerase_protect;
+                    ui_draw_options();
+                    return TRUE;
+                }
+            }
+            for (i = 0; i < (tool == T_BRUSH ? 2 : 4); i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && (magic || !(x >= brush_bx && x < brush_bx + 70))) {
                     if (tool == T_BRUSH)
                         brush_pencil = i == 1;

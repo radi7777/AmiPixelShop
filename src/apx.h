@@ -642,7 +642,11 @@ UBYTE *wand_mask(Tile **arr, LONG sx, LONG sy, LONG tol, BOOL contiguous, BOOL a
 enum { FXT_NONE, FXT_BLUR, FXT_SHARPEN, FXT_SMUDGE, FXT_DODGE, FXT_BURN, FXT_SPONGE_DESAT, FXT_SPONGE_SAT };
 extern BOOL brush_pencil, paint_pencil;  /* Pinsel: Bleistiftmodus (harte Kante) */
 extern LONG eraser_mode;               /* 0 Pinsel, 1 Bleistift, 2 Magischer Radiergummi */
-enum { ERASER_BRUSH, ERASER_PENCIL, ERASER_MAGIC };
+enum { ERASER_BRUSH, ERASER_PENCIL, ERASER_MAGIC, ERASER_BG };
+enum { BGS_CONTINUOUS, BGS_ONCE, BGS_SWATCH };   /* Hintergrund-Radiergummi: Probe */
+extern LONG bgerase_tol, bgerase_sampling;
+extern BOOL bgerase_contig, bgerase_protect;
+void stroke_begin_bg(float x, float y);
 extern LONG retouch_strength, retouch_mode, toning_mode, toning_exposure;
 void stroke_begin_fx(float x, float y, LONG fx);
 void history_brush_begin(float x, float y);

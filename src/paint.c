@@ -53,6 +53,14 @@ static float hs_sx, hs_sy;
 static LONG hs_ox, hs_oy;
 static ULONG cl_row[TILE_SIZE];
 static ULONG s_color;            /* Farbe des Strichs (bei Maske: Grauwert) */
+/* Hintergrund-Radiergummi: radiert nur Farben nahe der Probe */
+LONG bgerase_tol = 50, bgerase_sampling = BGS_CONTINUOUS;
+BOOL bgerase_contig = TRUE, bgerase_protect;
+static BOOL s_bg, s_bg_req, s_bg_first;
+static ULONG s_bgcol;
+static UBYTE *bg_w;              /* Gewicht je Pixel des Tupfers (Groesse wie bmask) */
+static LONG bg_w_size;
+static WORD *bg_stack;
 static Tile **s_arr;             /* Ziel: Ebenen- oder Maskenkacheln */
 static float lastx, lasty, carry;
 
@@ -323,6 +331,126 @@ static void dab_fx(float cx, float cy)
     fx_smudge_init = TRUE;
 }
 
+/* Pixel vor dem Strich */
+static ULONG orig_px(LONG x, LONG y)
+{
+    LONG idx = (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT), o = ((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK);
+    Tile *t = touched_flag[idx] ? orig_map[idx] : s_arr[idx];
+    return t ? t->px[o] : 0;
+}
+
+/* groesste Kanalabweichung */
+static LONG col_dist(ULONG a, ULONG b)
+{
+    LONG dr = (LONG)((a >> 16) & 0xFF) - (LONG)((b >> 16) & 0xFF);
+    LONG dg = (LONG)((a >> 8) & 0xFF) - (LONG)((b >> 8) & 0xFF);
+    LONG db = (LONG)(a & 0xFF) - (LONG)(b & 0xFF), d;
+    if (dr < 0) dr = -dr;
+    if (dg < 0) dg = -dg;
+    if (db < 0) db = -db;
+    d = dr > dg ? dr : dg;
+    return d > db ? d : db;
+}
+
+/* Hintergrund-Radiergummi: Pinselmaske mal Farbtreffer (aus den Pixeln vor
+ * dem Strich); bei "Contiguous" nur, was mit der Mitte zusammenhaengt.
+ * Ergebnis in bg_w, Rueckgabe FALSE: nichts zu radieren */
+static BOOL bg_weights(float cx, float cy, LONG bx0, LONG by0, LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    LONG s = bmask_size, T = bgerase_tol * 255 / 100, x, y, any = 0;
+    LONG mx = (LONG)floorf(cx), my = (LONG)floorf(cy);
+    ULONG ref;
+    if (bg_w_size < s * s) {
+        if (bg_w) FreeVec(bg_w);
+        if (bg_stack) FreeVec(bg_stack);
+        bg_w = AllocVec(s * s, MEMF_ANY);
+        bg_stack = AllocVec(s * s * 2 * sizeof(WORD), MEMF_ANY);
+        bg_w_size = bg_w && bg_stack ? s * s : 0;
+        if (!bg_w_size)
+            return FALSE;
+    }
+    if (mx < 0) mx = 0;
+    if (my < 0) my = 0;
+    if (mx >= doc->w) mx = doc->w - 1;
+    if (my >= doc->h) my = doc->h - 1;
+    if (bgerase_sampling == BGS_SWATCH)
+        ref = 0xFF000000 | bg_color;
+    else if (bgerase_sampling == BGS_ONCE && !s_bg_first)
+        ref = s_bgcol;
+    else
+        ref = orig_px(mx, my);
+    s_bgcol = ref;
+    s_bg_first = FALSE;
+    memset(bg_w, 0, s * s);
+    if (!(ref >> 24))
+        return FALSE;           /* Probe ist durchsichtig: nichts zu tun */
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            LONG i = (y - by0) * s + (x - bx0), d, w;
+            ULONG p;
+            if (!bmask[i] || !((p = orig_px(x, y)) >> 24))
+                continue;
+            d = col_dist(p, ref);
+            w = d <= T ? 255 : d < T + 16 ? 255 * (T + 16 - d) / 16 : 0;
+            if (w && bgerase_protect && col_dist(p, fg_color) <= T)
+                w = 0;
+            bg_w[i] = (UBYTE)w;
+            any |= w;
+        }
+    if (any && bgerase_contig) {
+        /* Fuellen ab der Mitte (4er-Nachbarschaft) ueber Pixel mit Gewicht;
+         * Erreichtes wird mit Bit 0 = 1 markiert, der Rest geloescht */
+        LONG sp = 0, cxi = mx - bx0, cyi = my - by0;
+        UBYTE *seen = bg_w;
+        if (cxi < 0 || cyi < 0 || cxi >= s || cyi >= s || mx < x0 || my < y0 || mx >= x1 || my >= y1 ||
+            !bg_w[cyi * s + cxi]) {
+            memset(bg_w, 0, s * s);
+            return FALSE;
+        }
+        /* Gewichte in 1..255 halten (Bit 7 frei machen geht nicht): eigene Markierung */
+        {
+            static UBYTE *mark;
+            static LONG mark_size;
+            if (mark_size < s * s) {
+                if (mark) FreeVec(mark);
+                mark = AllocVec(s * s, MEMF_ANY);
+                mark_size = mark ? s * s : 0;
+                if (!mark)
+                    return TRUE;    /* ohne Speicher: wie Discontiguous */
+            }
+            memset(mark, 0, s * s);
+            mark[cyi * s + cxi] = 1;
+            bg_stack[sp++] = (WORD)cxi;
+            bg_stack[sp++] = (WORD)cyi;
+            while (sp) {
+                LONG py = bg_stack[--sp], px = bg_stack[--sp], k;
+                static const BYTE ddx[4] = { 1, -1, 0, 0 }, ddy[4] = { 0, 0, 1, -1 };
+                for (k = 0; k < 4; k++) {
+                    LONG nx = px + ddx[k], ny = py + ddy[k], j;
+                    if (nx < x0 - bx0 || ny < y0 - by0 || nx >= x1 - bx0 || ny >= y1 - by0)
+                        continue;
+                    j = ny * s + nx;
+                    if (mark[j] || !seen[j])
+                        continue;
+                    mark[j] = 1;
+                    bg_stack[sp++] = (WORD)nx;
+                    bg_stack[sp++] = (WORD)ny;
+                }
+            }
+            for (x = 0; x < s * s; x++)
+                if (!mark[x])
+                    bg_w[x] = 0;
+        }
+    }
+    /* mit der Pinselspitze verrechnen */
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            LONG i = (y - by0) * s + (x - bx0);
+            bg_w[i] = (UBYTE)((bg_w[i] * bmask[i] * 257 + 0x8080) >> 16);
+        }
+    return any != 0;
+}
+
 static void dab(float cx, float cy)
 {
     LONG s = bmask_size;
@@ -342,6 +470,8 @@ static void dab(float cx, float cy)
     if (x1 > doc->w) x1 = doc->w;
     if (y1 > doc->h) y1 = doc->h;
     if (x0 >= x1 || y0 >= y1)
+        return;
+    if (s_bg && !bg_weights(cx, cy, bx0, by0, x0, y0, x1, y1))
         return;
 
     for (ty = y0 >> TILE_SHIFT; ty <= (y1 - 1) >> TILE_SHIFT; ty++)
@@ -393,7 +523,7 @@ static void dab(float cx, float cy)
                     continue;
                 }
                 span_dab(t->px + off, orig + off, cov_map[idx] + off,
-                         bmask + (y - by0) * s + (ax0 - bx0),
+                         (s_bg ? bg_w : bmask) + (y - by0) * s + (ax0 - bx0),
                          doc->hassel ? doc->sel + y * doc->w + ax0 : NULL,
                          ax1 - ax0, s_color, flow, opac, s_erase);
                 if (s_alpha_lock) {
@@ -418,6 +548,9 @@ static void stroke_start(float x, float y, BOOL erase, BOOL clone)
     fx_smudge_init = FALSE;
     s_erase = erase;
     s_color = fg_color;
+    s_bg = s_bg_req && erase && !doc_target_is_mask();
+    s_bg_req = FALSE;
+    s_bg_first = TRUE;
     if (doc_target_is_mask()) {
         /* in der Maske: Grau malen; Radiergummi malt mit der Hintergrundfarbe */
         s_color = mask_gray(erase ? bg_color : fg_color) * 0x010101;
@@ -439,6 +572,15 @@ void stroke_begin(float x, float y, BOOL erase)
     s_fx = 0;
     s_heal = FALSE;
     stroke_start(x, y, erase, FALSE);
+}
+
+/* Hintergrund-Radiergummi */
+void stroke_begin_bg(float x, float y)
+{
+    s_fx = 0;
+    s_heal = FALSE;
+    s_bg_req = TRUE;
+    stroke_start(x, y, TRUE, FALSE);
 }
 
 /* ---- Protokollpinsel ---- */
@@ -833,7 +975,8 @@ void stroke_end(void)
         static const char *fxn[8] = { "", "Blur Tool", "Sharpen Tool", "Smudge Tool", "Dodge Tool", "Burn Tool",
                                       "Sponge Tool", "Sponge Tool" };
         u = undo_begin_target(s_heal ? (s_heal_src ? "Healing Brush" : "Spot Healing Brush") : s_hist ? "History Brush" : s_fx ? fxn[s_fx] :
-                              s_clone ? "Clone Stamp" : s_erase ? "Eraser" : "Brush Tool");
+                              s_clone ? "Clone Stamp" : s_bg ? "Background Eraser" : s_erase ? "Eraser" : "Brush Tool");
+        s_bg = FALSE;
         s_hist = FALSE;
     }
     for (i = 0; i < ntouched; i++) {

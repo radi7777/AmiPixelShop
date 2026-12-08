@@ -507,7 +507,13 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
                 brush_rebuild();
             }
         }
-        if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
+        if (t == T_ERASER && eraser_mode == ERASER_BG) {
+            if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
+                stroke_begin_bg(last_bx, last_by);
+                stroke_to(dx, dy);
+            } else
+                stroke_begin_bg(dx, dy);
+        } else if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
             /* Shift+Klick: gerade Linie vom letzten Punkt */
             stroke_begin(last_bx, last_by, t == T_ERASER);
             stroke_to(dx, dy);
