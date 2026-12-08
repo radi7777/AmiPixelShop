@@ -2,8 +2,8 @@
  * update.c - Update ueber Dropbox (latest.txt + Paket) oder GitHub-Releases
  *
  * Beim Start (abschaltbar) und ueber Help > Check for Updates fragt ein
- * Hintergrundprozess die neueste Version ab: zuerst latest.txt in der Dropbox,
- * geht das nicht, das neueste GitHub-Release. Ist sie neuer, wird nachgefragt,
+ * Hintergrundprozess die neueste Version ab: zuerst das neueste GitHub-Release,
+ * antwortet GitHub nicht, latest.txt in der Dropbox (nur Notweg). Ist sie neuer, wird nachgefragt,
  * das Paket AmiPixelShop.upd geladen, die Signatur geprueft (Ed25519), entpackt
  * (CRC), ins Programmverzeichnis geschrieben und das Programm neu gestartet.
  * Ohne Netz passiert nichts. Pakete ohne gueltige Signatur werden abgelehnt.
@@ -58,6 +58,7 @@ typedef struct UpdJob {
     char url[1024];             /* Paket, leer = Release ohne Paket */
     char latest[512];           /* Dropbox latest.txt (leer: nur GitHub) */
     char pkg[512];              /* Dropbox-Paket */
+    BOOL override;              /* Testquelle aus ENV: zuerst diese */
     UBYTE *data;
     LONG len;
 } UpdJob;
@@ -84,65 +85,85 @@ static void asset_path(char *dst, LONG i, const char *field)
     strcpy(dst, field);
 }
 
-static void upd_worker(void)
+/* Dropbox latest.txt: 1. Zeile Versionsnummer, 2. Zeile (optional) Link zum
+ * Paket - sonst der feste Paketlink. Steht keine Versionsnummer darin
+ * (z. B. "github"), bleibt j->ok FALSE. */
+static void ask_dropbox(UpdJob *j)
 {
-    UpdJob *j = ujob;
+    NetResp r;
+    LONG i;
+    if (net_get_url(j->latest, NULL, &r, &j->ctl)) {
+        if (r.status == 200 && r.len > 0 && r.len < 1000 && r.body[0] >= '0' && r.body[0] <= '9') {
+            LONG k = 0;
+            j->tag[0] = 'v';
+            for (i = 0; i < r.len && i < (LONG)sizeof(j->tag) - 2 && r.body[i] > ' '; i++)
+                j->tag[i + 1] = r.body[i];
+            j->tag[i + 1] = 0;
+            while (i < r.len && r.body[i] != '\n')
+                i++;
+            if (i + 9 < r.len && !strncmp((const char *)r.body + i + 1, "https://", 8)) {
+                for (i++; i < r.len && r.body[i] > ' ' && k < (LONG)sizeof(j->url) - 1; i++)
+                    j->url[k++] = r.body[i];
+                j->url[k] = 0;
+            } else
+                strcpy(j->url, j->pkg);
+            j->ok = TRUE;           /* ohne Paketlink: Hinweis zum Selbst-Laden */
+        }
+        net_free(&r);
+    }
+}
+
+/* neuestes GitHub-Release */
+static void ask_github(UpdJob *j)
+{
     NetResp r;
     const char *v;
     LONG vl, i;
     char path[40], name[64];
 
-    if (j->stage == 0 && j->latest[0]) {
-        /* Dropbox latest.txt: 1. Zeile Versionsnummer, 2. Zeile (optional) Link zum
-         * Paket - sonst der feste Paketlink */
-        if (net_get_url(j->latest, NULL, &r, &j->ctl)) {
-            if (r.status == 200 && r.len > 0 && r.len < 1000 && r.body[0] >= '0' && r.body[0] <= '9') {
-                LONG k = 0;
-                j->tag[0] = 'v';
-                for (i = 0; i < r.len && i < (LONG)sizeof(j->tag) - 2 && r.body[i] > ' '; i++)
-                    j->tag[i + 1] = r.body[i];
-                j->tag[i + 1] = 0;
-                while (i < r.len && r.body[i] != '\n')
-                    i++;
-                if (i + 9 < r.len && !strncmp((const char *)r.body + i + 1, "https://", 8)) {
-                    for (i++; i < r.len && r.body[i] > ' ' && k < (LONG)sizeof(j->url) - 1; i++)
-                        j->url[k++] = r.body[i];
-                    j->url[k] = 0;
-                } else
-                    strcpy(j->url, j->pkg);
-                j->ok = TRUE;           /* ohne Paketlink: Hinweis zum Selbst-Laden */
-            }
-            net_free(&r);
-        }
-    }
-    if (j->stage == 0) {
-        /* Dropbox hat geantwortet: fertig. Sonst GitHub fragen. Nie das Paket laden. */
-        if (j->ok)
-            ;
-        else if (!net_https(UPD_HOST, "GET", UPD_PATH, "Accept: application/vnd.github+json\r\n", NULL, 0, &r, &j->ctl)) {
-            strcpy(j->err, r.err);
-        } else {
-            const char *js = (const char *)r.body;
-            if (r.status != 200) {
-                strcpy(j->err, r.status == 404 ? "No release found" : "Server error");
-            } else if ((v = json_get(js, "tag_name", &vl)) && *v == '"') {
-                json_str(v, vl, j->tag, sizeof(j->tag));
-                for (i = 0; i < 20; i++) {
-                    asset_path(path, i, "name");
-                    if (!(v = json_get(js, path, &vl)))
-                        break;
-                    json_str(v, vl, name, sizeof(name));
-                    if (strcmp(name, UPD_ASSET))
-                        continue;
-                    asset_path(path, i, "browser_download_url");
-                    if ((v = json_get(js, path, &vl)))
-                        json_str(v, vl, j->url, sizeof(j->url));
+    if (!net_https(UPD_HOST, "GET", UPD_PATH, "Accept: application/vnd.github+json\r\n", NULL, 0, &r, &j->ctl)) {
+        strcpy(j->err, r.err);
+    } else {
+        const char *js = (const char *)r.body;
+        if (r.status != 200) {
+            strcpy(j->err, r.status == 404 ? "No release found" : "Server error");
+        } else if ((v = json_get(js, "tag_name", &vl)) && *v == '"') {
+            json_str(v, vl, j->tag, sizeof(j->tag));
+            for (i = 0; i < 20; i++) {
+                asset_path(path, i, "name");
+                if (!(v = json_get(js, path, &vl)))
                     break;
-                }
-                j->ok = TRUE;
-            } else
-                strcpy(j->err, "Invalid answer from GitHub");
-            net_free(&r);
+                json_str(v, vl, name, sizeof(name));
+                if (strcmp(name, UPD_ASSET))
+                    continue;
+                asset_path(path, i, "browser_download_url");
+                if ((v = json_get(js, path, &vl)))
+                    json_str(v, vl, j->url, sizeof(j->url));
+                break;
+            }
+            j->ok = TRUE;
+        } else
+            strcpy(j->err, "Invalid answer from GitHub");
+        net_free(&r);
+    }
+}
+
+static void upd_worker(void)
+{
+    UpdJob *j = ujob;
+    NetResp r;
+
+    if (j->stage == 0) {
+        /* Normalfall: zuerst GitHub, die Dropbox nur, wenn GitHub nicht antwortet.
+         * Testquelle aus ENV: zuerst diese. Nie das Paket laden. */
+        if (j->override)
+            ask_dropbox(j);
+        if (!j->ok)
+            ask_github(j);
+        if (!j->ok && !j->override && j->latest[0]) {
+            ask_dropbox(j);
+            if (j->ok)
+                j->err[0] = 0;
         }
     } else {
         if (!net_get_url(j->url, NULL, &r, &j->ctl)) {
@@ -208,8 +229,11 @@ void upd_check(BOOL manual)
     if (GetVar("AmiPixelShop/updlatest", j->latest, sizeof(j->latest), GVF_GLOBAL_ONLY) <= 0) {
         strcpy(j->latest, UPD_DBX_LATEST);
         strcpy(j->pkg, UPD_DBX_PKG);
-    } else if (GetVar("AmiPixelShop/updpkg", j->pkg, sizeof(j->pkg), GVF_GLOBAL_ONLY) <= 0)
-        j->pkg[0] = 0;
+    } else {
+        j->override = TRUE;
+        if (GetVar("AmiPixelShop/updpkg", j->pkg, sizeof(j->pkg), GVF_GLOBAL_ONLY) <= 0)
+            j->pkg[0] = 0;
+    }
     if (launch(j) && manual)
         status_message("Checking for updates...");
 }
