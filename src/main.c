@@ -89,8 +89,8 @@ static BOOL in_canvas(LONG x, LONG y)
 
 static BOOL brush_tool(void)
 {
-    return (tool == T_BRUSH || tool == T_ERASER || tool == T_CLONE || tool == T_BLUR || tool == T_DODGE ||
-            tool == T_HISTBRUSH || tool == T_HEAL || tool == T_QUICKSEL) &&
+    return (tool == T_BRUSH || (tool == T_ERASER && eraser_mode != ERASER_MAGIC) || tool == T_CLONE ||
+            tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || tool == T_HEAL || tool == T_QUICKSEL) &&
            !space_down && !transform_active();
 }
 
@@ -282,6 +282,30 @@ static void shape_preview(void)
         add_path_point(shp_x1, shp_y0);
         add_path_point(shp_x1, shp_y1);
         add_path_point(shp_x0, shp_y1);
+    } else if (shape_type == SHAPE_RRECT) {
+        float x0 = shp_x0 < shp_x1 ? shp_x0 : shp_x1, x1 = shp_x0 < shp_x1 ? shp_x1 : shp_x0;
+        float y0 = shp_y0 < shp_y1 ? shp_y0 : shp_y1, y1 = shp_y0 < shp_y1 ? shp_y1 : shp_y0;
+        float r = (float)shape_radius, ccx[4], ccy[4];
+        LONG c, k;
+        if (r > (x1 - x0) * 0.5f) r = (x1 - x0) * 0.5f;
+        if (r > (y1 - y0) * 0.5f) r = (y1 - y0) * 0.5f;
+        ccx[0] = x1 - r; ccy[0] = y1 - r;       /* unten rechts, dann im Uhrzeigersinn */
+        ccx[1] = x0 + r; ccy[1] = y1 - r;
+        ccx[2] = x0 + r; ccy[2] = y0 + r;
+        ccx[3] = x1 - r; ccy[3] = y0 + r;
+        for (c = 0; c < 4; c++)
+            for (k = 0; k <= 6; k++) {
+                float a = (c * 6 + k) * 0.2617994f;   /* 15 Grad */
+                add_path_point(ccx[c] + r * cosf(a), ccy[c] + r * sinf(a));
+            }
+    } else if (shape_type == SHAPE_POLY) {
+        LONG k, n = shape_sides < 3 ? 3 : shape_sides > 64 ? 64 : shape_sides;
+        float cx = (shp_x0 + shp_x1) * 0.5f, cy = (shp_y0 + shp_y1) * 0.5f;
+        float rx = fabsf(shp_x1 - shp_x0) * 0.5f, ry = fabsf(shp_y1 - shp_y0) * 0.5f;
+        for (k = 0; k < n; k++) {
+            float a = k * 6.2831853f / n;
+            add_path_point(cx + rx * sinf(a), cy - ry * cosf(a));
+        }
     } else {
         LONG k;
         float cx = (shp_x0 + shp_x1) * 0.5f, cy = (shp_y0 + shp_y1) * 0.5f;
@@ -392,6 +416,20 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
             pick_color(mouse_x, mouse_y);
             break;
         }
+        if (t == T_ERASER && eraser_mode == ERASER_MAGIC) {
+            busy(TRUE);
+            tool_magic_erase((LONG)floorf(dx), (LONG)floorf(dy));
+            busy(FALSE);
+            after_edit();
+            break;
+        }
+        {   /* Bleistift: harte Spitze */
+            BOOL pen = t == T_BRUSH ? brush_pencil : eraser_mode == ERASER_PENCIL;
+            if (pen != paint_pencil) {
+                paint_pencil = pen;
+                brush_rebuild();
+            }
+        }
         if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
             /* Shift+Klick: gerade Linie vom letzten Punkt */
             stroke_begin(last_bx, last_by, t == T_ERASER);
@@ -401,15 +439,18 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         painting = TRUE;
         break;
     case T_HISTBRUSH:
+        if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
         history_brush_begin(dx, dy);
         painting = TRUE;
         break;
     case T_HEAL:
+        if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
         heal_begin(dx, dy);
         painting = TRUE;
         break;
     case T_BLUR:
     case T_DODGE:
+        if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
         stroke_begin_fx(dx, dy, t == T_BLUR ? FXT_BLUR + retouch_mode : FXT_DODGE + toning_mode);
         painting = TRUE;
         break;
@@ -423,6 +464,7 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
             status_message("Alt+click to define a source point first");
             break;
         }
+        if (paint_pencil) { paint_pencil = FALSE; brush_rebuild(); }
         clone_begin(dx, dy);
         painting = TRUE;
         break;
@@ -1059,7 +1101,10 @@ static BOOL handle_key(UWORD code, UWORD qual)
         break;
     case 'U':
         if (tool == T_SHAPE)
-            shape_type = (shape_type + 1) % 3;
+        {   /* Reihenfolge wie in der Optionsleiste */
+            static const LONG nx[SHAPE_NTYPES] = { SHAPE_RRECT, SHAPE_POLY, SHAPE_RECT, SHAPE_LINE, SHAPE_ELLIPSE };
+            shape_type = nx[shape_type];
+        }
         ui_set_tool(T_SHAPE);
         ui_draw_options();
         break;

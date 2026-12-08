@@ -18,7 +18,8 @@ LONG bucket_tol = 32, bucket_opacity = 100;
 BOOL bucket_contig = TRUE, bucket_aa = TRUE;
 
 /* Fuellt Bereich x0..x1/y0..y1 mit src(x, y); cov: Deckung je Dokumentpixel oder NULL */
-static BOOL pa_nosel;            /* Stroke: Auswahl nicht als Maske benutzen */
+static BOOL pa_nosel;
+static BOOL pa_erase;             /* Magischer Radiergummi: Deckung abziehen */            /* Stroke: Auswahl nicht als Maske benutzen */
 
 static void paint_area(const char *name, LONG x0, LONG y0, LONG x1, LONG y1,
                        const UBYTE *cov, ULONG (*src)(LONG x, LONG y), ULONG opac)
@@ -81,6 +82,17 @@ static void paint_area(const char *name, LONG x0, LONG y0, LONG x1, LONG y1,
                     if (!w)
                         continue;
                     s = src(x, y);
+                    if (pa_erase) {
+                        if (to_mask)
+                            s = 0xFF000000;     /* Maske: verbergen */
+                        else {
+                            ULONG a = (((s >> 24) * w * 257 + 0x8080) >> 16) * opac >> 8, na;
+                            o = p[x];
+                            na = ((o >> 24) * (255 - a) * 257 + 0x8080) >> 16;
+                            p[x] = na ? (na << 24) | (o & 0xFFFFFF) : 0;
+                            continue;
+                        }
+                    }
                     if (to_mask)
                         s = (s & 0xFF000000) | (mask_gray(s) * 0x010101);
                     sa = ((((s >> 24) * w * 257 + 0x8080) >> 16) * opac) >> 8;
@@ -182,12 +194,63 @@ void tool_bucket(LONG x, LONG y)
     FreeVec(m);
 }
 
+/* ---- Magischer Radiergummi: aehnliche Farben transparent machen ---- */
+
+LONG merase_tol = 32, merase_opacity = 100;
+BOOL merase_contig = TRUE, merase_aa = TRUE;
+
+static ULONG merase_bg(LONG x, LONG y)
+{
+    return 0xFF000000 | bg_color;
+}
+
+void tool_magic_erase(LONG x, LONG y)
+{
+    LONG bb[4];
+    UBYTE *m;
+    Layer *l = doc->layers[doc->active];
+    BOOL lockalpha = (l->lock & LOCK_ALPHA) && !doc_target_is_mask();
+    if (x < 0 || y < 0 || x >= doc->w || y >= doc->h)
+        return;
+    if (doc->hassel && !doc->sel[y * doc->w + x])
+        return;
+    if (!doc_target_is_mask())
+        doc_rasterize_text(l);
+    if (!(m = wand_mask(doc_target(), x, y, merase_tol, merase_contig, FALSE, bb))) {
+        status_message("Not enough memory");
+        return;
+    }
+    if (merase_aa) {
+        /* Glaettung nur nach aussen: innen bleibt alles voll geloescht */
+        LONG b2[4], i, j;
+        UBYTE *m2 = wand_mask(doc_target(), x, y, merase_tol, merase_contig, TRUE, b2);
+        if (m2) {
+            for (j = b2[1]; j < b2[3]; j++)
+                for (i = b2[0]; i < b2[2]; i++) {
+                    LONG k = j * doc->w + i;
+                    if (m2[k] > m[k])
+                        m[k] = m2[k];
+                }
+            for (i = 0; i < 4; i++)
+                bb[i] = b2[i];
+            FreeVec(m2);
+        }
+    }
+    /* gesperrte Transparenz: wie Photoshop mit der Hintergrundfarbe fuellen */
+    pa_erase = !lockalpha;
+    paint_area("Magic Eraser", bb[0], bb[1], bb[2], bb[3], m, merase_bg, merase_opacity * 255 / 100);
+    pa_erase = FALSE;
+    FreeVec(m);
+}
+
 /* ---- Formen: Rechteck, Ellipse, Linie (je eine neue Ebene) ---- */
 
-LONG shape_type = SHAPE_RECT, shape_stroke_w = 0, shape_weight = 4;
+LONG shape_type = SHAPE_RECT, shape_stroke_w = 0, shape_weight = 4, shape_radius = 20, shape_sides = 5;
 ULONG shape_fill = 0x3C78D8, shape_stroke = 0x000000;
 BOOL shape_fill_on = TRUE;
-static LONG shape_count[3];
+static LONG shape_count[SHAPE_NTYPES];
+static float poly_x[64], poly_y[64];    /* Vieleck: Ecken relativ zur Mitte */
+static LONG poly_n;
 
 
 static float clamp01(float v)
@@ -198,6 +261,39 @@ static float clamp01(float v)
 /* Abstand zur Kante (negativ innen), x/y relativ zur Mitte */
 static float shape_dist(float x, float y, float rx, float ry)
 {
+    if (shape_type == SHAPE_RRECT) {
+        /* abgerundetes Rechteck */
+        float r = (float)shape_radius, qx, qy, ox, oy;
+        if (r > rx) r = rx;
+        if (r > ry) r = ry;
+        qx = fabsf(x) - (rx - r);
+        qy = fabsf(y) - (ry - r);
+        ox = qx > 0.0f ? qx : 0.0f;
+        oy = qy > 0.0f ? qy : 0.0f;
+        return sqrtf(ox * ox + oy * oy) + (qx > qy ? (qx < 0.0f ? qx : 0.0f) : (qy < 0.0f ? qy : 0.0f)) - r;
+    }
+    if (shape_type == SHAPE_POLY) {
+        /* Vieleck: Abstand zur naechsten Kante, innen per Strahltest */
+        float best = 1e30f;
+        BOOL in = FALSE;
+        LONG i, j;
+        for (i = 0, j = poly_n - 1; i < poly_n; j = i++) {
+            float ax = poly_x[j], ay = poly_y[j], bx = poly_x[i], by = poly_y[i];
+            float ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey, t, dx, dy, d;
+            t = l2 > 0.0f ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0.0f;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            dx = x - (ax + t * ex);
+            dy = y - (ay + t * ey);
+            d = dx * dx + dy * dy;
+            if (d < best)
+                best = d;
+            if ((ay > y) != (by > y) && x < ax + (y - ay) * ex / ey)
+                in = !in;
+        }
+        best = sqrtf(best);
+        return in ? -best : best;
+    }
     if (shape_type == SHAPE_RECT) {
         float dx = fabsf(x) - rx, dy = fabsf(y) - ry;
         if (dx > 0.0f && dy > 0.0f)
@@ -245,7 +341,9 @@ static ULONG over_px(ULONG d, ULONG c, float a)
 
 void tool_shape(float x0, float y0, float x1, float y1)
 {
-    static const char *names[3] = { "Rectangle", "Ellipse", "Line" };
+    static const char *names[SHAPE_NTYPES] = { "Rectangle", "Ellipse", "Line", "Rounded Rectangle", "Polygon" };
+    static const char *tnames[SHAPE_NTYPES] = { "Rectangle Tool", "Ellipse Tool", "Line Tool",
+                                                "Rounded Rectangle Tool", "Polygon Tool" };
     float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f, rx = fabsf(x1 - x0) * 0.5f, ry = fabsf(y1 - y0) * 0.5f;
     float hw = (shape_type == SHAPE_LINE ? shape_weight : shape_stroke_w) * 0.5f;
     float lx = x1 - x0, ly = y1 - y0, ll = lx * lx + ly * ly;
@@ -266,6 +364,15 @@ void tool_shape(float x0, float y0, float x1, float y1)
     if (by0 < 0) by0 = 0;
     if (bx1 > doc->w) bx1 = doc->w;
     if (by1 > doc->h) by1 = doc->h;
+    if (shape_type == SHAPE_POLY) {
+        LONG k;
+        poly_n = shape_sides < 3 ? 3 : shape_sides > 64 ? 64 : shape_sides;
+        for (k = 0; k < poly_n; k++) {      /* Spitze oben */
+            float a = k * 6.2831853f / poly_n;
+            poly_x[k] = rx * sinf(a);
+            poly_y[k] = -ry * cosf(a);
+        }
+    }
     sprintf(name, "%s %ld", names[shape_type], (long)++shape_count[shape_type]);
     if (!(l = layer_new(doc, name)))
         return;
@@ -309,8 +416,7 @@ void tool_shape(float x0, float y0, float x1, float y1)
             else
                 l->tiles[ty * doc->tw + tx] = t;
         }
-    u = undo_begin_struct(shape_type == SHAPE_RECT ? "Rectangle Tool" :
-                          shape_type == SHAPE_ELLIPSE ? "Ellipse Tool" : "Line Tool");
+    u = undo_begin_struct(tnames[shape_type]);
     for (i = doc->nlayers; i > doc->active + 1; i--)
         doc->layers[i] = doc->layers[i - 1];
     l->depth = doc->layers[doc->active]->depth;    /* in derselben Gruppe */

@@ -528,6 +528,9 @@ extern BOOL grad_reverse;
 extern LONG bucket_tol, bucket_opacity;
 extern BOOL bucket_contig, bucket_aa;
 void tool_gradient(float x0, float y0, float x1, float y1);
+extern LONG merase_tol, merase_opacity;
+extern BOOL merase_contig, merase_aa;
+void tool_magic_erase(LONG x, LONG y);
 extern AdjInfo *adj_curves_target;
 
 /* filter.c: Korrekturebenen */
@@ -563,8 +566,8 @@ void doc_move_block(LONG top, LONG dest, LONG depth);
 void doc_step_layer(BOOL up);
 BOOL doc_new_adjust(LONG cmd, void (*preview)(void));
 BOOL doc_edit_adjust(void (*preview)(void));
-enum { SHAPE_RECT, SHAPE_ELLIPSE, SHAPE_LINE };
-extern LONG shape_type, shape_stroke_w, shape_weight;
+enum { SHAPE_RECT, SHAPE_ELLIPSE, SHAPE_LINE, SHAPE_RRECT, SHAPE_POLY, SHAPE_NTYPES };
+extern LONG shape_type, shape_stroke_w, shape_weight, shape_radius, shape_sides;
 extern ULONG shape_fill, shape_stroke;
 extern BOOL shape_fill_on;
 void tool_shape(float x0, float y0, float x1, float y1);
@@ -616,7 +619,10 @@ void sel_quick_dab(float cx, float cy, LONG size);
 UBYTE *wand_mask(Tile **arr, LONG sx, LONG sy, LONG tol, BOOL contiguous, BOOL antialias, LONG *bb);
 
 /* paint.c: Retusche-Pinsel */
-enum { FXT_NONE, FXT_BLUR, FXT_SHARPEN, FXT_SMUDGE, FXT_DODGE, FXT_BURN };
+enum { FXT_NONE, FXT_BLUR, FXT_SHARPEN, FXT_SMUDGE, FXT_DODGE, FXT_BURN, FXT_SPONGE_DESAT, FXT_SPONGE_SAT };
+extern BOOL brush_pencil, paint_pencil;  /* Pinsel: Bleistiftmodus (harte Kante) */
+extern LONG eraser_mode;               /* 0 Pinsel, 1 Bleistift, 2 Magischer Radiergummi */
+enum { ERASER_BRUSH, ERASER_PENCIL, ERASER_MAGIC };
 extern LONG retouch_strength, retouch_mode, toning_mode, toning_exposure;
 void stroke_begin_fx(float x, float y, LONG fx);
 void history_brush_begin(float x, float y);

@@ -290,6 +290,13 @@ static Slider sl_sstroke = { "Stroke:", &shape_stroke_w, 0, 100, "px", FALSE, no
 static Slider sl_sweight = { "Weight:", &shape_weight, 1, 100, "px", FALSE, nop_changed };
 static Slider sl_rstr = { "Strength:", &retouch_strength, 1, 100, "%", FALSE, nop_changed };
 static Slider sl_texp = { "Exposure:", &toning_exposure, 1, 100, "%", FALSE, nop_changed };
+static Slider sl_tflow = { "Flow:", &toning_exposure, 1, 100, "%", FALSE, nop_changed };
+static Slider sl_metol = { "Tolerance:", &merase_tol, 0, 255, "", FALSE, nop_changed };
+static Slider sl_meopac = { "Opacity:", &merase_opacity, 1, 100, "%", FALSE, nop_changed };
+static Slider sl_sradius = { "Radius:", &shape_radius, 0, 500, "px", FALSE, nop_changed };
+static Slider sl_ssides = { "Sides:", &shape_sides, 3, 64, "", FALSE, nop_changed };
+/* Formen in der Optionsleiste (Reihenfolge wie Photoshop) */
+static const LONG shape_order[SHAPE_NTYPES] = { SHAPE_RECT, SHAPE_RRECT, SHAPE_ELLIPSE, SHAPE_POLY, SHAPE_LINE };
 static Slider sl_tsize = { "Size:", &text_size, 4, 500, "px", TRUE, text_size_changed };
 
 static Slider *opt_sliders[4];
@@ -446,7 +453,7 @@ static LONG mode_bx[4], mode_bw[4], zoom_b1x, zoom_b2x, chk_x[2], chk_w[2], tf_b
 static const char *aa_names[3] = { "Smooth", "Sharp", "None" };
 static LONG pen_bx[4], pen_bw[4], as_bx;
 LONG move_autosel, move_autogroup;
-static LONG gb_x[4], gb_w[4], sw_fill_x, sw_stroke_x;
+static LONG gb_x[8], gb_w[8], sw_fill_x, sw_stroke_x;
 
 /* kleines Farbfeld in der Optionsleiste */
 static LONG opt_swatch(LONG x, LONG y, const char *label, ULONG c, BOOL on, LONG *sx)
@@ -774,11 +781,35 @@ void ui_draw_options(void)
     switch (tool) {
     case T_BRUSH:
     case T_ERASER:
+        if (tool == T_ERASER && eraser_mode == ERASER_MAGIC) {
+            /* Magischer Radiergummi: wie Fuellwerkzeug, macht transparent */
+            static const char *em[3] = { "Brush", "Pencil", "Magic" };
+            x = button_group(x, y, em, 3, 0, eraser_mode) + 16;
+            opt_sliders[n_opt_sliders++] = &sl_metol;
+            opt_sliders[n_opt_sliders++] = &sl_meopac;
+            for (i = 0; i < n_opt_sliders; i++)
+                x = slider_draw(opt_sliders[i], x, ty) + 14;
+            chk_x[0] = x;
+            x = checkbox(x, y, "Contiguous", merase_contig);
+            chk_w[0] = x - chk_x[0];
+            x += 18;
+            chk_x[1] = x;
+            x = checkbox(x, y, "Anti-alias", merase_aa);
+            chk_w[1] = x - chk_x[1];
+            break;
+        }
         x = brush_button(x, y) + 12;
         opt_sliders[n_opt_sliders++] = &sl_opac;
         opt_sliders[n_opt_sliders++] = &sl_flow;
         for (i = 0; i < n_opt_sliders; i++)
             x = slider_draw(opt_sliders[i], x, ty) + 14;
+        if (tool == T_BRUSH) {
+            static const char *bm[2] = { "Brush", "Pencil" };
+            x = button_group(x + 4, y, bm, 2, 0, brush_pencil ? 1 : 0);
+        } else {
+            static const char *em[3] = { "Brush", "Pencil", "Magic" };
+            x = button_group(x + 4, y, em, 3, 0, eraser_mode);
+        }
         break;
     case T_CROP: {
         LONG cw = 0, ch = 0;
@@ -802,12 +833,19 @@ void ui_draw_options(void)
         x = slider_draw(&sl_rstr, x, ty) + 14;
         break; }
     case T_DODGE: {
-        static const char *m[2] = { "Dodge", "Burn" };
+        static const char *m[4] = { "Dodge", "Burn", "Desaturate", "Saturate" };
         x = brush_button(x, y) + 12;
-        x = button_group(x, y, m, 2, 0, toning_mode) + 16;
-        opt_sliders[n_opt_sliders++] = &sl_texp;
-        x = slider_draw(&sl_texp, x, ty) + 14;
-        text(x, ty, "Range: Midtones", COL_DIM);
+        x = button_group(x, y, m, 2, 0, toning_mode) + 8;
+        text(x, ty, "Sponge:", COL_DIM);
+        x = button_group(x + text_width("Sponge:") + 6, y, m + 2, 2, 2, toning_mode - 2) + 16;
+        if (toning_mode < 2) {
+            opt_sliders[n_opt_sliders++] = &sl_texp;
+            x = slider_draw(&sl_texp, x, ty) + 14;
+            text(x, ty, "Range: Midtones", COL_DIM);
+        } else {
+            opt_sliders[n_opt_sliders++] = &sl_tflow;
+            x = slider_draw(&sl_tflow, x, ty) + 14;
+        }
         break; }
     case T_HISTBRUSH:
     case T_HEAL:
@@ -862,8 +900,19 @@ void ui_draw_options(void)
         chk_w[1] = x - chk_x[1];
         break;
     case T_SHAPE: {
-        static const char *types[3] = { "Rectangle", "Ellipse", "Line" };
-        x = button_group(x, y, types, 3, 0, shape_type) + 16;
+        static const char *types[SHAPE_NTYPES] = { "Rectangle", "Rounded", "Ellipse", "Polygon", "Line" };
+        LONG act = 0;
+        for (i = 0; i < SHAPE_NTYPES; i++)
+            if (shape_order[i] == shape_type)
+                act = i;
+        x = button_group(x, y, types, SHAPE_NTYPES, 0, act) + 16;
+        if (shape_type == SHAPE_RRECT) {
+            opt_sliders[n_opt_sliders++] = &sl_sradius;
+            x = slider_draw(&sl_sradius, x, ty) + 14;
+        } else if (shape_type == SHAPE_POLY) {
+            opt_sliders[n_opt_sliders++] = &sl_ssides;
+            x = slider_draw(&sl_ssides, x, ty) + 14;
+        }
         if (shape_type == SHAPE_LINE) {
             x = opt_swatch(x, y, "Color:", shape_fill, TRUE, &sw_fill_x) + 18;
             opt_sliders[n_opt_sliders++] = &sl_sweight;
@@ -3131,8 +3180,30 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 ui_draw_options();
                 return TRUE;
             }
+        if (tool == T_BRUSH || tool == T_ERASER) {
+            BOOL magic = tool == T_ERASER && eraser_mode == ERASER_MAGIC;
+            for (i = 0; i < (tool == T_BRUSH ? 2 : 3); i++)
+                if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && (magic || !(x >= brush_bx && x < brush_bx + 70))) {
+                    if (tool == T_BRUSH)
+                        brush_pencil = i == 1;
+                    else
+                        eraser_mode = i;
+                    ui_draw_options();
+                    return TRUE;
+                }
+            if (magic && x >= chk_x[0] && x < chk_x[0] + chk_w[0]) {
+                merase_contig = !merase_contig;
+                ui_draw_options();
+                return TRUE;
+            }
+            if (magic && x >= chk_x[1] && x < chk_x[1] + chk_w[1]) {
+                merase_aa = !merase_aa;
+                ui_draw_options();
+                return TRUE;
+            }
+        }
         if ((tool == T_BLUR || tool == T_DODGE) && x >= gb_x[0] && !(x >= brush_bx && x < brush_bx + 70)) {
-            for (i = 0; i < (tool == T_BLUR ? 3 : 2); i++)
+            for (i = 0; i < (tool == T_BLUR ? 3 : 4); i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i]) {
                     if (tool == T_BLUR)
                         retouch_mode = i;
@@ -3269,9 +3340,9 @@ BOOL ui_mouse_down(LONG x, LONG y)
             ui_draw_options();
         }
         if (tool == T_SHAPE) {
-            for (i = 0; i < 3; i++)
+            for (i = 0; i < SHAPE_NTYPES; i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i])
-                    shape_type = i;
+                    shape_type = shape_order[i];
             if (x >= sw_fill_x && x < sw_fill_x + 22) {
                 /* Fuellung: Farbwaehler; Abbrechen schaltet die Fuellung aus */
                 if (shape_type == SHAPE_LINE)

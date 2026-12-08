@@ -16,6 +16,9 @@
 #include "apx.h"
 
 LONG brush_size = 30, brush_hard = 50, brush_opacity = 100, brush_flow = 100;
+BOOL brush_pencil;              /* Pinsel im Bleistiftmodus */
+BOOL paint_pencil;              /* aktuelle Spitze ist hart (Bleistift) */
+LONG eraser_mode;
 ULONG fg_color = 0x000000, bg_color = 0xFFFFFF;
 
 static UBYTE *bmask;
@@ -74,6 +77,8 @@ void brush_rebuild(void)
                     v = 1.0f - t * t * (3.0f - 2.0f * t);
                 }
             }
+            if (paint_pencil)       /* Bleistift: harte Kante ohne Glaettung */
+                v = (fx * fx + fy * fy <= r * r || s <= 1) ? 1.0f : 0.0f;
             if (v < 0.0f) v = 0.0f;
             if (v > 1.0f) v = 1.0f;
             bmask[y * s + x] = (UBYTE)(v * 255.0f + 0.5f);
@@ -267,6 +272,20 @@ static void dab_fx(float cx, float cy)
                 for (sh = 0; sh < 24; sh += 8) {
                     LONG c = (p >> sh) & 0xFF, d = c * (255 - c) / 255 * e / 600;   /* Tupfer ueberlappen ~6x */
                     c += s_fx == FXT_DODGE ? d : -d;
+                    out |= (ULONG)(c < 0 ? 0 : c > 255 ? 255 : c) << sh;
+                }
+                break; }
+            case FXT_SPONGE_DESAT:
+            case FXT_SPONGE_SAT: {
+                /* Schwamm: Saettigung zur bzw. weg von der Helligkeit */
+                LONG sh, e = toning_exposure * (LONG)m / 255;
+                LONG L = (((p >> 16) & 0xFF) * 77 + ((p >> 8) & 0xFF) * 151 + (p & 0xFF) * 28) >> 8;
+                out = p & 0xFF000000;
+                for (sh = 0; sh < 24; sh += 8) {
+                    LONG c = (p >> sh) & 0xFF, d = (c - L) * e, d2;
+                    d2 = (d + (d < 0 ? -200 : 200)) / 400;   /* gerundet */
+                    d = d2;
+                    c += s_fx == FXT_SPONGE_SAT ? d : -d;
                     out |= (ULONG)(c < 0 ? 0 : c > 255 ? 255 : c) << sh;
                 }
                 break; }
