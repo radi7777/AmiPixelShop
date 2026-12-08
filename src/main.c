@@ -247,6 +247,26 @@ void main_tool_changed(void)
     update_cursor();
 }
 
+/* Shift waehrend des Aufziehens: Quadrat/Kreis. War Shift schon beim Klicken
+ * gedrueckt (Hinzufuegen), gilt es erst nach erneutem Druecken (wie Photoshop). */
+static BOOL mq_armed;
+
+static void mq_constrain(float *x, float *y)
+{
+    float dx, dy, s;
+    if (!tf_shift) {
+        mq_armed = TRUE;
+        return;
+    }
+    if (!mq_armed)
+        return;
+    dx = *x - mq_x0;
+    dy = *y - mq_y0;
+    s = fabsf(dx) > fabsf(dy) ? fabsf(dx) : fabsf(dy);
+    *x = mq_x0 + (dx < 0.0f ? -s : s);
+    *y = mq_y0 + (dy < 0.0f ? -s : s);
+}
+
 static void marquee_preview(float x1, float y1)
 {
     LONG i;
@@ -590,6 +610,8 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         guides_snap_pt(&dx, &dy);
         mq_x0 = dx;
         mq_y0 = dy;
+        mq_armed = !(qual & QUAL_SHIFT);
+        tf_shift = (qual & QUAL_SHIFT) != 0;
         marquee_drag = TRUE;
         break;
     case T_LASSO:
@@ -796,6 +818,7 @@ static void mouse_move(void)
         view_path_changed();
     } else if (marquee_drag) {
         guides_snap_pt(&dx, &dy);
+        mq_constrain(&dx, &dy);
         marquee_preview(dx, dy);
     }
     else if (mag_active())
@@ -955,6 +978,7 @@ static void mouse_up(void)
         float dx = scr2docx(mouse_x), dy = scr2docy(mouse_y);
         BOOL moved;
         guides_snap_pt(&dx, &dy);
+        mq_constrain(&dx, &dy);
         moved = fabsf(dx - mq_x0) * zoom > 2.0f || fabsf(dy - mq_y0) * zoom > 2.0f;
         if (moved) {
             if (tool == T_RECT)
@@ -3294,6 +3318,14 @@ static int app_main(int argc, char **argv)
                     tf_shift = (q & QUAL_SHIFT) != 0;
                     if (transform_mouse_move(mouse_x, mouse_y, tf_shift))
                         tf_pending = TRUE;
+                    break;
+                }
+                if (marquee_drag && ((code & 0x7F) == 0x60 || (code & 0x7F) == 0x61)) {
+                    /* Shift beim Aufziehen: Vorschau sofort quadratisch/frei */
+                    UWORD bit = (code & 0x7F) == 0x60 ? IEQUALIFIER_LSHIFT : IEQUALIFIER_RSHIFT;
+                    UWORD q = (code & 0x80) ? (qual & ~bit) : (qual | bit);
+                    tf_shift = (q & QUAL_SHIFT) != 0;
+                    mouse_move();
                     break;
                 }
                 if (handle_key(code, qual))
