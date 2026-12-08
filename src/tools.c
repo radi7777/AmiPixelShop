@@ -543,10 +543,16 @@ ULONG fill_color = 0x808080;
 LONG stroke_width = 3, stroke_loc = 1, stroke_opacity = 100;
 ULONG stroke_color = 0x000000;
 static ULONG fs_col;
+static BOOL fs_pat_on;           /* Fuellen mit Muster */
 
 static ULONG fs_src(LONG x, LONG y)
 {
     return 0xFF000000 | fs_col;
+}
+
+static ULONG fs_pat(LONG x, LONG y)
+{
+    return pat_px[(y % pat_h) * pat_w + x % pat_w];
 }
 
 /* mit gesperrter Transparenz malen (Undo-Abschluss stellt Alpha wieder her) */
@@ -557,22 +563,33 @@ static void paint_preserve(const char *name, LONG x0, LONG y0, LONG x1, LONG y1,
     UBYTE old = l->lock;
     if (preserve)
         l->lock |= LOCK_ALPHA;
-    paint_area(name, x0, y0, x1, y1, cov, fs_src, opac);
+    paint_area(name, x0, y0, x1, y1, cov, fs_pat_on ? fs_pat : fs_src, opac);
     l->lock = old;
 }
 
 void edit_fill(void)
 {
-    static const ULONG fixed[6] = { 0, 0, 0, 0x000000, 0x808080, 0xFFFFFF };
+    static const ULONG fixed[7] = { 0, 0, 0, 0x000000, 0x808080, 0xFFFFFF };
     DlgSlider ds[] = {
         { "Contents:", &fill_content, DLG_CHOICE, DLG_CHOICE,
-          "Foreground|Background|Color|Black|50% Gray|White", 1 },
+          "Foreground|Background|Color|Black|50% Gray|White|Pattern", 1 },
         { "Color:", (LONG *)&fill_color, DLG_COLOR, DLG_COLOR, "", 1 },
         { "Opacity:", &fill_opacity, 1, 100, "%", 1 },
         { "Preserve Transparency", &fill_preserve, DLG_CHECK, DLG_CHECK, "", 1 },
     };
     if (!dialog_run("Fill", ds, 4, NULL))
         return;
+    if (fill_content == 6) {
+        /* Muster am Dokumentursprung verankert */
+        if (!pat_px) {
+            status_message("Define a pattern first (Edit > Define Pattern)");
+            return;
+        }
+        fs_pat_on = TRUE;
+        paint_preserve("Fill", 0, 0, doc->w, doc->h, NULL, fill_opacity * 255 / 100, fill_preserve);
+        fs_pat_on = FALSE;
+        return;
+    }
     fs_col = fill_content == 0 ? fg_color : fill_content == 1 ? bg_color :
              fill_content == 2 ? fill_color : fixed[fill_content];
     paint_preserve("Fill", 0, 0, doc->w, doc->h, NULL, fill_opacity * 255 / 100, fill_preserve);
