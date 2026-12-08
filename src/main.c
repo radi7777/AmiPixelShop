@@ -94,7 +94,7 @@ static BOOL brush_tool(void)
 {
     return (tool == T_BRUSH || (tool == T_ERASER && eraser_mode != ERASER_MAGIC) || tool == T_CLONE ||
             tool == T_BLUR || tool == T_DODGE || tool == T_HISTBRUSH || (tool == T_HEAL && heal_mode != 2) ||
-            tool == T_QUICKSEL) &&
+            tool == T_QUICKSEL || tool == T_SELBRUSH) &&
            !space_down && !transform_active();
 }
 
@@ -633,14 +633,31 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         else
             mag_click(dx, dy);
         break;
-    case T_QUICKSEL: {
+    case T_ROW:
+    case T_COL: {
+        LONG px = (LONG)floorf(dx), py = (LONG)floorf(dy);
+        if (px < 0) px = 0;
+        if (py < 0) py = 0;
+        if (px >= doc->w) px = doc->w - 1;
+        if (py >= doc->h) py = doc->h - 1;
+        if (t == T_ROW)
+            sel_rect(0.0f, (float)py, (float)doc->w, (float)(py + 1), mode_from_qual(qual));
+        else
+            sel_rect((float)px, 0.0f, (float)(px + 1), (float)doc->h, mode_from_qual(qual));
+        selection_changed();
+        break; }
+    case T_QUICKSEL:
+    case T_SELBRUSH: {
         LONG m = mode_from_qual(qual);
         sel_quick_begin(m);
         if (m == SEL_NEW) {
             sel_mode = SEL_ADD;         /* wie Photoshop: danach hinzufuegen */
             ui_draw_options();
         }
-        sel_quick_dab(dx, dy, brush_size);
+        if (t == T_SELBRUSH)
+            sel_brush_dab(dx, dy, brush_size, brush_hard);
+        else
+            sel_quick_dab(dx, dy, brush_size);
         qs_lx = dx;
         qs_ly = dy;
         quicksel = TRUE;
@@ -745,7 +762,10 @@ static void mouse_move(void)
         if (step < 1.0f) step = 1.0f;
         if (dist >= step) {
             for (t = step; t <= dist; t += step)
-                sel_quick_dab(qs_lx + ddx * t / dist, qs_ly + ddy * t / dist, brush_size);
+                if (tool == T_SELBRUSH)
+                    sel_brush_dab(qs_lx + ddx * t / dist, qs_ly + ddy * t / dist, brush_size, brush_hard);
+                else
+                    sel_quick_dab(qs_lx + ddx * t / dist, qs_ly + ddy * t / dist, brush_size);
             qs_lx = dx;
             qs_ly = dy;
             selection_changed();
@@ -1205,8 +1225,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
         ui_set_tool(T_SHAPE);
         ui_draw_options();
         break;
-    case 'w': if (tool != T_WAND && tool != T_QUICKSEL) ui_set_tool(T_QUICKSEL); break;
-    case 'W': ui_set_tool(tool == T_QUICKSEL ? T_WAND : T_QUICKSEL); break;
+    case 'w': if (tool != T_WAND && tool != T_QUICKSEL && tool != T_SELBRUSH) ui_set_tool(T_QUICKSEL); break;
+    case 'W': ui_set_tool(tool == T_QUICKSEL ? T_WAND : tool == T_WAND ? T_SELBRUSH : T_QUICKSEL); break;
     case 't': ui_set_tool(T_TEXT); break;
     case 'b': ui_set_tool(T_BRUSH); break;
     case 'e': ui_set_tool(T_ERASER); break;
@@ -1271,7 +1291,19 @@ LONG request(const char *body, const char *gadgets)
     es.es_Title = (UBYTE *)"AmiPixelShop";
     es.es_TextFormat = (UBYTE *)"%s";      /* Text nie als Format: Dateinamen mit % */
     es.es_GadgetFormat = (UBYTE *)gadgets;
-    r = EasyRequestArgs(win, &es, NULL, (APTR)&body);
+    {   /* wie EasyRequestArgs, aber ARexx bekommt derweil RC 5 */
+        struct Window *rw = BuildEasyRequestArgs(win, &es, 0, (APTR)&body);
+        if (!rw || rw == (struct Window *)1)
+            r = rw ? 1 : 0;
+        else {
+            ULONG rx = arexx_sigmask();
+            while ((r = SysReqHandler(rw, NULL, FALSE)) == -2) {
+                if (Wait((1UL << rw->UserPort->mp_SigBit) | rx) & rx)
+                    arexx_busy_poll();
+            }
+            FreeSysRequest(rw);
+        }
+    }
     redraw_all();
     return r;
 }

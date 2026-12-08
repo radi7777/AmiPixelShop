@@ -80,6 +80,20 @@ void arexx_poll(void)
     }
 }
 
+/* waehrend eines Dialogs: Befehle sofort mit RC 5 (beschaeftigt) beantworten,
+ * damit aufrufende Skripte nicht haengen */
+void arexx_busy_poll(void)
+{
+    struct RexxMsg *rm;
+    if (!rx_port)
+        return;
+    while ((rm = (struct RexxMsg *)GetMsg(rx_port))) {
+        rm->rm_Result1 = IsRexxMsg(rm) ? 5 : RC_FATAL;
+        rm->rm_Result2 = 0;
+        ReplyMsg((struct Message *)rm);
+    }
+}
+
 void arexx_cleanup(void)
 {
     struct Message *m;

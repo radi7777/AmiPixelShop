@@ -24,7 +24,9 @@ extern void main_tool_changed(void);
 
 static const char *tool_names[T_COUNT] = {
     "Move Tool (V)", "Rectangular Marquee (M)", "Elliptical Marquee (M)",
-    "Lasso Tool (L)", "Polygonal Lasso (L)", "Magnetic Lasso (L)", "Quick Selection Tool (W)", "Magic Wand (W)", "Crop Tool (C)", "Eyedropper (I)",
+    "Single Row Marquee", "Single Column Marquee",
+    "Lasso Tool (L)", "Polygonal Lasso (L)", "Magnetic Lasso (L)", "Quick Selection Tool (W)", "Magic Wand (W)",
+    "Selection Brush (W)", "Crop Tool (C)", "Eyedropper (I)",
     "Brush Tool (B)", "Clone Stamp Tool (S)", "History Brush Tool (Y)", "Spot Healing Brush Tool (J)", "Eraser Tool (E)", "Gradient Tool (G)",
     "Paint Bucket Tool (G)", "Blur Tool (R)", "Dodge Tool (O)", "Pen Tool (P)", "Horizontal Type Tool (T)", "Shape Tool (U)", "Hand Tool (H)", "Zoom Tool (Z)"
 };
@@ -647,7 +649,7 @@ static void brush_popup(void)
     bp_draw();
     while (!done) {
         struct IntuiMessage *im;
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -959,6 +961,16 @@ void ui_draw_options(void)
         x = slider_draw(&sl_mfreq, x, ty) + 14;
         text(x, ty, "Click: anchor  Backspace: undo  Return: close", COL_DIM);
         break;
+    case T_ROW:
+    case T_COL:
+        x = draw_modes(x, y) + 16;
+        text(x, ty, "Click to select a single pixel row/column   Shift: add   Alt: subtract", COL_DIM);
+        break;
+    case T_SELBRUSH:
+        x = draw_modes(x, y) + 16;
+        x = brush_button(x, y) + 14;
+        text(x, ty, "Paint the selection   Alt: subtract   Hardness sets the edge", COL_DIM);
+        break;
     case T_RECT:
     case T_ELLIPSE:
     case T_LASSO:
@@ -1075,6 +1087,16 @@ void ui_draw_options(void)
     blit(0, y, SW, OPT_H);
 }
 
+/* Warten in Dialogschleifen: ARexx-Befehle bekommen RC 5 statt zu haengen */
+ULONG modal_wait(void)
+{
+    ULONG rx = arexx_sigmask();
+    ULONG s = Wait((1UL << win->UserPort->mp_SigBit) | rx | SIGBREAKF_CTRL_C);
+    if (s & rx)
+        arexx_busy_poll();
+    return s;
+}
+
 /* ---- Werkzeugleiste ---- */
 LONG tool_visible[T_COUNT];             /* per Edit > Toolbar... waehlbar */
 static LONG tb_y[T_COUNT];              /* -1 = ausgeblendet */
@@ -1084,9 +1106,9 @@ static LONG tb_more_y = -1, tb_colors_y;
 static LONG tool_group(LONG t)
 {
     switch (t) {
-    case T_RECT: case T_ELLIPSE: return T_RECT;
+    case T_RECT: case T_ELLIPSE: case T_ROW: case T_COL: return T_RECT;
     case T_LASSO: case T_POLY: case T_MAGNETIC: return T_LASSO;
-    case T_QUICKSEL: case T_WAND: return T_QUICKSEL;
+    case T_QUICKSEL: case T_WAND: case T_SELBRUSH: return T_QUICKSEL;
     case T_GRADIENT: case T_BUCKET: return T_GRADIENT;
     }
     return t;
@@ -1164,11 +1186,14 @@ static const char *tool_desc[T_COUNT] = {
     "Moves the layer, the group or the selected pixels",
     "Selects a rectangular area",
     "Selects an elliptical area",
+    "Selects one pixel row across the image (click)",
+    "Selects one pixel column across the image (click)",
     "Draws a freehand selection",
     "Selects with straight-edged segments",
     "Snaps to edges while you move along them",
     "Paint over an object - the selection snaps to its edges",
     "Selects areas of similar color",
+    "Paints the selection with a brush (Alt: subtract)",
     "Crops the image or extends the canvas",
     "Picks a color from the image",
     "Paints with the foreground color",
@@ -3291,7 +3316,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 }
         }
         if ((tool == T_BRUSH || tool == T_ERASER || tool == T_CLONE || tool == T_BLUR || tool == T_DODGE ||
-             tool == T_HISTBRUSH || tool == T_HEAL || tool == T_QUICKSEL) && !transform_active() &&
+             tool == T_HISTBRUSH || tool == T_HEAL || tool == T_QUICKSEL || tool == T_SELBRUSH) && !transform_active() &&
             x >= brush_bx && x < brush_bx + 70) {
             brush_popup();
             return TRUE;
@@ -3345,7 +3370,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 ui_draw_options();
                 return TRUE;
             }
-        if (tool >= T_RECT && tool <= T_WAND) {
+        if (tool >= T_RECT && tool <= T_SELBRUSH) {
             for (i = 0; i < 4; i++)
                 if (x >= mode_bx[i] && x < mode_bx[i] + mode_bw[i]) {
                     sel_mode = i;
@@ -4082,7 +4107,7 @@ BOOL dialog_run(const char *title, DlgSlider *ds, LONG n, void (*preview)(void))
             blit(dlg_x0, dlg_y0, dlg_w, dlg_h);
         }
         changed = FALSE;
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             /* Abbruch von aussen: Dialog schliessen, Signal fuer die Hauptschleife erneut setzen */
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
@@ -4283,7 +4308,7 @@ BOOL size_dialog(const char *title, LONG *w, LONG *h, LONG ow, LONG oh, BOOL *lo
             blit(sd_x0, sd_y0, sd_w, sd_h);
         }
         changed = FALSE;
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -4554,7 +4579,7 @@ BOOL ui_color_picker(const char *title, ULONG *color)
             blit(cp_x0, cp_y0, cp_w, cp_h);
         }
         changed = FALSE;
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -4863,7 +4888,7 @@ BOOL levels_dialog(LONG *v, LONG (*ch)[5], void (*preview)(void))
             blit(lv_x0, lv_y0, lv_w, lv_h);
             changed = FALSE;
         }
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -5034,7 +5059,7 @@ BOOL curves_dialog(void (*preview)(void))
             blit(cd_x0, cd_y0, cd_w, cd_h);
             changed = FALSE;
         }
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -5205,7 +5230,7 @@ LONG ui_popup(LONG x0, LONG y0, const char **items, LONG n, LONG cur)
             blit(x0, y0, w, h);
             redraw = FALSE;
         }
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -5280,7 +5305,7 @@ BOOL ui_edit_text(LONG x, LONG y, LONG w, char *buf, LONG max)
         gfx_noclip();
         blit(x, y, w, h);
 
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
@@ -5530,7 +5555,7 @@ BOOL ui_new_document(NewDocSpec *s)
             blit(nd_x0, nd_y0, nd_w, nd_h);
         }
         changed = FALSE;
-        if (Wait((1UL << win->UserPort->mp_SigBit) | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+        if (modal_wait() & SIGBREAKF_CTRL_C) {
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }

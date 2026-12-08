@@ -1755,7 +1755,7 @@ static BOOL bar_visible(void)
     if (!ai_taskbar)            /* ausgeblendet: nur das ueber das Menue geoeffnete Eingabefeld */
         return bar_mode == BAR_PROMPT && doc->hassel;
     /* ohne Auswahl nur bei Auswahl-/Verschiebe-Werkzeugen, wie die Taskleiste in Photoshop */
-    return doc->hassel || (tool <= T_WAND && !ui_dragging());
+    return doc->hassel || (tool <= T_SELBRUSH && !ui_dragging());
 }
 
 static void bar_rect(LONG *x, LONG *y, LONG *w, LONG *h)

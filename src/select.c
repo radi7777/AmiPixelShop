@@ -787,6 +787,50 @@ void sel_quick_dab(float cx, float cy, LONG size)
     sel_update_bounds();
 }
 
+/* Auswahlpinsel: runder Tupfer, Rand nach Haerte (0..100) weich */
+void sel_brush_dab(float cx, float cy, LONG size, LONG hard)
+{
+    float r = size * 0.5f, ri, r2, ri2;
+    LONG x0, y0, x1, y1, x, y;
+    if (r < 0.5f)
+        r = 0.5f;
+    ri = r * hard / 100.0f;
+    if (ri > r - 0.5f)
+        ri = r - 0.5f;
+    if (ri < 0.0f)
+        ri = 0.0f;
+    r2 = r * r;
+    ri2 = ri * ri;
+    x0 = (LONG)floorf(cx - r); y0 = (LONG)floorf(cy - r);
+    x1 = (LONG)ceilf(cx + r);  y1 = (LONG)ceilf(cy + r);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > doc->w) x1 = doc->w;
+    if (y1 > doc->h) y1 = doc->h;
+    for (y = y0; y < y1; y++) {
+        UBYTE *s = doc->sel + y * doc->w;
+        float dy = y + 0.5f - cy;
+        for (x = x0; x < x1; x++) {
+            float dx = x + 0.5f - cx, d2 = dx * dx + dy * dy;
+            LONG c;
+            if (d2 >= r2)
+                continue;
+            if (d2 <= ri2)
+                c = 255;
+            else {
+                float t = (r - sqrtf(d2)) / (r - ri);
+                c = (LONG)(t * t * (3.0f - 2.0f * t) * 255.0f + 0.5f);
+            }
+            if (qs_sub) {
+                if (255 - c < s[x])
+                    s[x] = (UBYTE)(255 - c);
+            } else if (c > s[x])
+                s[x] = (UBYTE)c;
+        }
+    }
+    sel_update_bounds();
+}
+
 /* ---- Select > Color Range ---- */
 
 /* weiche Auswahl nach Farbabstand zum Bild (Komposit) */

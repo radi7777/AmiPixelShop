@@ -523,7 +523,7 @@ BOOL move_active(void);
 void move_nudge(LONG dx, LONG dy);
 
 /* ---- Oberflaeche (ui.c) ---- */
-enum { T_MOVE, T_RECT, T_ELLIPSE, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_CROP, T_EYEDROP,
+enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP,
        T_BRUSH, T_CLONE, T_HISTBRUSH, T_HEAL, T_ERASER, T_GRADIENT, T_BUCKET, T_BLUR, T_DODGE, T_PEN, T_TEXT, T_SHAPE, T_HAND, T_ZOOM, T_COUNT };
 
 /* tools.c: Verlauf und Fuellwerkzeug */
@@ -621,6 +621,7 @@ void sel_color_range(ULONG rgb, LONG fuzz, BOOL invert);
 BOOL sel_grow_similar(BOOL similar, LONG tol);
 void edit_stroke(void);
 void sel_quick_begin(LONG mode);
+void sel_brush_dab(float cx, float cy, LONG size, LONG hard);
 void sel_quick_dab(float cx, float cy, LONG size);
 UBYTE *wand_mask(Tile **arr, LONG sx, LONG sy, LONG tol, BOOL contiguous, BOOL antialias, LONG *bb);
 
@@ -840,6 +841,8 @@ BOOL arexx_init(void);
 const char *arexx_name(void);
 ULONG arexx_sigmask(void);
 void arexx_poll(void);
+void arexx_busy_poll(void);     /* in Dialogen: RC 5 */
+ULONG modal_wait(void);         /* Wait in Dialogschleifen (Fenster, Ctrl-C, ARexx busy) */
 void arexx_cleanup(void);
 LONG rexx_command(const char *cmd, char *result, LONG rlen);   /* main.c */
 void rexx_run_deferred(void);
