@@ -97,6 +97,8 @@ AmiPixelShop is released under the [MIT License](LICENSE).
 
 Third-party code: [stb](https://github.com/nothings/stb) (stb_image, stb_image_write, stb_truetype -
 Public Domain / MIT), [zlib](https://zlib.net) (zlib License) and [TweetNaCl](https://tweetnacl.cr.yp.to) (Public Domain, update signatures). Interface font: Open Sans (Apache License 2.0).
+Tool icons: from [PhotoCraft](https://github.com/storytold/photocraft) - [Lucide](https://lucide.dev) (ISC) and
+drawings by the PhotoCraft / Craft contributors (MIT); details in [assets/icons/ATTRIBUTION.md](assets/icons/ATTRIBUTION.md).
 
 AmiPixelShop is an independent project and is not affiliated with any other software or vendor.
 All trademarks belong to their respective owners.

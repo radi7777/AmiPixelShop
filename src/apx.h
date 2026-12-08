@@ -264,6 +264,7 @@ LONG text_width(const char *s);
 LONG text_small(LONG x, LONG y, const char *s, ULONG c);   /* 9 px, fuer Lineale */
 LONG text_small_width(const char *s);
 void icon(LONG x, LONG y, LONG id, ULONG c);
+void icon_big(LONG x, LONG y, LONG id, ULONG c);   /* 20 x 20 */
 void blit(LONG x, LONG y, LONG w, LONG h);
 ULONG now_us(void);
 

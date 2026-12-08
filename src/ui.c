@@ -1664,7 +1664,7 @@ void ui_draw_toolbar(void)
             fill(x, y, 31, 28, COL_TOOLSEL);
             frame(x, y, 31, 28, 0xFF151515);
         }
-        icon(x + 8, y + 6, on ? tool : t, on ? 0xFFFFFFFF : 0xFFC4C4C4);
+        icon_big(x + 6, y + 4, on ? tool : t, on ? 0xFFFFFFFF : 0xFFC4C4C4);
         if (slot_cnt[i] > 1) {          /* Dreieck: weitere Werkzeuge */
             LONG k;
             for (k = 0; k < 4; k++)
