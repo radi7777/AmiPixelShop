@@ -287,6 +287,13 @@ static Doc *build(Doc *s, LONG nw, LONG nh, BOOL scale, LONG ox, LONG oy)
             l->fx->gl_size = (LONG)(l->fx->gl_size * k + 0.5f);
             l->fx->st_size = (LONG)(l->fx->st_size * k + 0.5f);
             if (l->fx->st_size < 1) l->fx->st_size = 1;
+            l->fx->is_dist = (LONG)(l->fx->is_dist * k + 0.5f);
+            l->fx->is_size = (LONG)(l->fx->is_size * k + 0.5f);
+            l->fx->ig_size = (LONG)(l->fx->ig_size * k + 0.5f);
+            l->fx->bv_size = (LONG)(l->fx->bv_size * k + 0.5f);
+            l->fx->sa_dist = (LONG)(l->fx->sa_dist * k + 0.5f);
+            l->fx->sa_size = (LONG)(l->fx->sa_size * k + 0.5f);
+            fx_sanitize(l->fx);
         }
         /* Text bleibt editierbar; gedreht/gespiegelt: Anker und Matrix mitnehmen */
         if (sl->text && (l->text = AllocVec(sizeof(TextInfo), MEMF_ANY))) {

@@ -479,17 +479,20 @@ void doc_merge_down(void)
             lo->tiles[i] = td;
         }
         {
-            static const UBYTE fxmode[FX_COUNT] = { BM_MULTIPLY, BM_SCREEN, BM_NORMAL };
             const ULONG *src = ts ? masked_px(up, i, ts, mtmp) : NULL;
             for (y = 0; y < TILE_SIZE; y++) {
                 ULONG *row = tmp + y * TILE_SIZE;
                 span_layer_first(row, td->px + y * TILE_SIZE, TILE_SIZE, 255);
                 if (fxany)
-                    for (k = 0; k < FX_COUNT; k++)
+                    for (k = 0; k < FX_UNDER; k++)
                         if (up->fxc[k] && up->fxc[k][i])
-                            span_blend(row, up->fxc[k][i]->px + y * TILE_SIZE, TILE_SIZE, up->opacity, fxmode[k]);
-                if (src)
+                            span_blend(row, up->fxc[k][i]->px + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
+                if (src && up->fill)
                     span_blend(row, src + y * TILE_SIZE, TILE_SIZE, (up->opacity * up->fill + 127) / 255, up->mode);
+                if (fxany)
+                    for (k = FX_UNDER; k < FX_COUNT; k++)
+                        if (up->fxc[k] && up->fxc[k][i])
+                            span_blend(row, up->fxc[k][i]->px + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
                 unpremul(row, td->px + y * TILE_SIZE, TILE_SIZE);
             }
         }
@@ -839,6 +842,7 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
         static ULONG mtmp[TILE_PIX];
         Layer *ly = doc->layers[i];
         Tile *t;
+        BOOL fxon;
         const ULONG *src;
         if (ly->depth > depth) {
             /* Kinder einer Gruppe: Kopf ist die naechste Ebene der Tiefe depth */
@@ -924,21 +928,30 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
             continue;
         }
         t = ly->tiles[idx];
+        fxon = ly->fx_valid && fx_active(ly->fx) && ly->fxc[0];
         /* Effekte unter der Ebene */
-        if (ly->fx_valid && fx_active(ly->fx) && ly->fxc[0]) {
-            static const UBYTE fxmode[FX_COUNT] = { BM_MULTIPLY, BM_SCREEN, BM_NORMAL };
+        if (fxon) {
             LONG k;
-            for (k = 0; k < FX_COUNT; k++) {
+            for (k = 0; k < FX_UNDER; k++) {
                 Tile *e = ly->fxc[k] ? ly->fxc[k][idx] : NULL;
                 if (e && e->flag != TF_EMPTY)
-                    comp_tile(dst, ds, e->px, e->flag, ly->opacity, fxmode[k], vw, vh, state);
+                    comp_tile(dst, ds, e->px, e->flag, ly->opacity, fx_mode[k], vw, vh, state);
             }
         }
-        if (!t || t->flag == TF_EMPTY || !ly->fill)
-            continue;
-        src = masked_px(ly, idx, t, mtmp);
-        comp_tile(dst, ds, src, src == t->px ? t->flag : TF_MIX, (ly->opacity * ly->fill + 127) / 255,
-                  ly->mode, vw, vh, state);
+        if (t && t->flag != TF_EMPTY && ly->fill) {
+            src = masked_px(ly, idx, t, mtmp);
+            comp_tile(dst, ds, src, src == t->px ? t->flag : TF_MIX, (ly->opacity * ly->fill + 127) / 255,
+                      ly->mode, vw, vh, state);
+        }
+        /* Effekte auf der Ebene (Ueberlagerungen, innen, Kante); Fuellung wirkt nicht */
+        if (fxon) {
+            LONG k;
+            for (k = FX_UNDER; k < FX_COUNT; k++) {
+                Tile *e = ly->fxc[k] ? ly->fxc[k][idx] : NULL;
+                if (e && e->flag != TF_EMPTY)
+                    comp_tile(dst, ds, e->px, e->flag, ly->opacity, fx_mode[k], vw, vh, state);
+            }
+        }
     }
 }
 

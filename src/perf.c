@@ -225,7 +225,10 @@ void filter_test(const char *in, const char *outdir)
         CMD_ADJ_THRESH, CMD_ADJ_POSTER, CMD_ADJ_CURVES,
         CMD_FLT_GAUSS, CMD_FLT_UNSHARP, CMD_FLT_NOISE, CMD_FLT_EMBOSS, CMD_FLT_MOSAIC,
         CMD_FLT_MOTION, CMD_FLT_BOX, CMD_FLT_MEDIAN, CMD_FLT_SHARPEN, CMD_FLT_SHARPEN_MORE,
-        CMD_FLT_HIGHPASS, CMD_FLT_EDGES };
+        CMD_FLT_HIGHPASS, CMD_FLT_EDGES,
+        CMD_ADJ_EXPOSURE, CMD_ADJ_VIBRANCE, CMD_ADJ_COLORBAL, CMD_ADJ_BW, CMD_ADJ_PHOTOFLT,
+        CMD_ADJ_CHMIX, CMD_ADJ_GRADMAP, CMD_ADJ_SHADOWHI, CMD_ADJ_EQUALIZE,
+        CMD_AUTO_TONE, CMD_AUTO_CONTRAST, CMD_AUTO_COLOR };
     LONG i, s;
     char path[256], err[80], line[120];
     for (i = 0; i < (LONG)(sizeof(cmds) / sizeof(cmds[0])); i++)
@@ -303,6 +306,10 @@ void layer_test(const char *outdir)
         fx->sh_on = 1; fx->sh_opacity = 75; fx->sh_angle = 120; fx->sh_dist = 6; fx->sh_size = 4;
         fx->sh_color = 0xFF000000;
         fx->st_on = 1; fx->st_size = 2; fx->st_opacity = 100; fx->st_color = 0xFFFF0000;
+        /* Effekte auf der Ebene (ab 0.8) */
+        fx->is_on = 1; fx->is_opacity = 75; fx->is_angle = 120; fx->is_dist = 4; fx->is_size = 5;
+        fx->bv_on = 1; fx->bv_depth = 100; fx->bv_size = 5; fx->bv_angle = 120; fx->bv_hi_op = 75; fx->bv_sh_op = 75;
+        fx->go_on = 1; fx->go_opacity = 30; fx->go_angle = 90; fx->go_c0 = 0x0000FF; fx->go_c1 = 0xFFFF00;
         l->fx = fx;
         l->fx_valid = FALSE;
     }
@@ -334,6 +341,14 @@ void layer_test(const char *outdir)
         l = doc->layers[doc->active];
         memcpy(l->adj->lv[0], r, sizeof(r));
         memcpy(l->adj->lv[2], b, sizeof(b));
+    }
+    /* Color Balance: Werte ab Index 6 liegen in AdjInfo.x (Chunk AEXT) */
+    if (doc_new_adjust(CMD_ADJ_COLORBAL, NULL)) {
+        l = doc->layers[doc->active];
+        l->adj->v[5] = 30;      /* Mitten Cyan-Rot */
+        l->adj->x[0] = -20;     /* Mitten Magenta-Gruen */
+        l->adj->x[5] = -40;     /* Lichter Gelb-Blau */
+        l->adj->x[6] = 0;       /* Luminanz nicht erhalten */
     }
     doc_mark_all_dirty();
     doc_process_dirty();

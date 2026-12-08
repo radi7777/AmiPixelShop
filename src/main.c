@@ -1358,7 +1358,8 @@ void do_command(LONG c)
         return;
 
     /* gesperrte Ebene: Befehle, die Pixel oder Lage aendern */
-    if (((c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || c == CMD_FILL_FG || c == CMD_FILL_BG ||
+    if (((c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || (c >= CMD_ADJ2_FIRST && c <= CMD_ADJ2_LAST) ||
+         c == CMD_FILL_FG || c == CMD_FILL_BG ||
          c == CMD_ERASE || c == CMD_CUT || c == CMD_LAYER_VIA_CUT || c == CMD_RASTERIZE ||
          c == CMD_EDIT_FILL || c == CMD_EDIT_STROKE ||
          c == CMD_TEXT_EDIT) && locked(LOCK_PIXELS))
@@ -1700,6 +1701,14 @@ void do_command(LONG c)
         finish_interaction();
         doc_new_adjust(map[c - CMD_NADJ_BRICON],
                        map[c - CMD_NADJ_BRICON] == CMD_ADJ_CURVES ? adj_preview : NULL);
+        after_edit();
+        break; }
+    case CMD_NADJ_EXPOSURE: case CMD_NADJ_VIBRANCE: case CMD_NADJ_COLORBAL: case CMD_NADJ_BW:
+    case CMD_NADJ_PHOTOFLT: case CMD_NADJ_CHMIX: case CMD_NADJ_GRADMAP: {
+        /* neue Korrekturebenen; mit eigenem Fenster gleich den Dialog zeigen */
+        LONG a = CMD_ADJ_EXPOSURE + (c - CMD_NADJ_EXPOSURE);
+        finish_interaction();
+        doc_new_adjust(a, adjust_has_dialog(a) ? adj_preview : NULL);
         after_edit();
         break; }
     case CMD_SCREENMODE: {
@@ -2158,6 +2167,19 @@ void do_command(LONG c)
         fx_clear();
         after_edit();
         break;
+    case CMD_FX_COPY:
+        fx_copy();
+        break;
+    case CMD_FX_PASTE:
+        finish_interaction();
+        fx_paste();
+        after_edit();
+        break;
+    case CMD_FX_HIDE_ALL:
+        finish_interaction();
+        fx_hide_all();
+        after_edit();
+        break;
     case CMD_RASTERIZE:
         doc_rasterize_text(doc->layers[doc->active]);
         after_edit();
@@ -2221,6 +2243,9 @@ void do_command(LONG c)
     case CMD_FLT_MOSAIC: case CMD_FLT_LAST:
     case CMD_FLT_MOTION: case CMD_FLT_BOX: case CMD_FLT_MEDIAN: case CMD_FLT_SHARPEN:
     case CMD_FLT_SHARPEN_MORE: case CMD_FLT_HIGHPASS: case CMD_FLT_EDGES: case CMD_FLT_QUANT:
+    case CMD_ADJ_EXPOSURE: case CMD_ADJ_VIBRANCE: case CMD_ADJ_COLORBAL: case CMD_ADJ_BW:
+    case CMD_ADJ_PHOTOFLT: case CMD_ADJ_CHMIX: case CMD_ADJ_GRADMAP: case CMD_ADJ_SHADOWHI:
+    case CMD_ADJ_EQUALIZE: case CMD_AUTO_TONE: case CMD_AUTO_CONTRAST: case CMD_AUTO_COLOR:
         if (painting || moving)
             break;
         filter_command(c);

@@ -43,6 +43,7 @@ struct Library *DataTypesBase;
 #define TAG_MASK 0x4D41534B /* "MASK" */
 #define TAG_TEXT 0x54455854 /* "TEXT" */
 #define TAG_LFX  0x4C465820 /* "LFX " */
+#define TAG_LFX2 0x4C465832 /* "LFX2": weitere Ebenenstile (ab 0.8): LayerFx ab FXINFO_V1 */
 #define TAG_FLLK 0x464C4C4B /* "FLLK": ULONG fill, ULONG lock */
 #define TAG_KIND 0x4B494E44 /* "KIND": ULONG kind, depth, pass, collapsed */
 #define TAG_ADJ  0x41444A20 /* "ADJ ": AdjInfo */
@@ -54,6 +55,7 @@ struct Library *DataTypesBase;
 #define TAG_QPAL 0x5150414C /* "QPAL": Palette der letzten Farbreduktion */
 #define TAG_FPAL 0x4650414C /* "FPAL": vorgegebene Palette (Fixed) */
 #define TAG_ALVL 0x414C564C /* "ALVL": Levels je Kanal einer Korrekturebene: LONG lv[3][5] */
+#define TAG_AEXT 0x41455854 /* "AEXT": weitere Werte einer Korrekturebene (ab 0.8): LONG x[ADJ_NX] */
 #define TAG_TMAT 0x544D4154 /* "TMAT": Transformation einer Textebene: LONG m[4] (16.16) */
 #define TAG_GUID 0x47554944 /* "GUID": Hilfslinien: n, dann n * (Lage, senkrecht) */
 #define TAG_GENI 0x47454E49 /* "GENI": generative Ebene: ULONG mode, Prompt (UTF-8, 0-terminiert) */
@@ -324,10 +326,16 @@ static BOOL write_chunks(BPTR fh, Doc *d, Layer *l)
         (l->adj->lv[0][1] || l->adj->lv[1][1] || l->adj->lv[2][1]) &&
         (!wr32(fh, TAG_ALVL) || !wr32(fh, sizeof(l->adj->lv)) || !wr(fh, l->adj->lv, sizeof(l->adj->lv))))
         return FALSE;
+    if (l->adj && l->adj->cmd >= CMD_ADJ2_FIRST &&
+        (!wr32(fh, TAG_AEXT) || !wr32(fh, sizeof(l->adj->x)) || !wr(fh, l->adj->x, sizeof(l->adj->x))))
+        return FALSE;
     if ((l->fill != 255 || l->lock) &&
         (!wr32(fh, TAG_FLLK) || !wr32(fh, 8) || !wr32(fh, l->fill) || !wr32(fh, l->lock)))
         return FALSE;
-    if (l->fx && (!wr32(fh, TAG_LFX) || !wr32(fh, sizeof(LayerFx)) || !wr(fh, l->fx, sizeof(LayerFx))))
+    /* LFX in der Groesse bis 0.7 (aeltere Versionen lesen ihn weiter), der Rest in LFX2 */
+    if (l->fx && (!wr32(fh, TAG_LFX) || !wr32(fh, FXINFO_V1) || !wr(fh, l->fx, FXINFO_V1) ||
+                  !wr32(fh, TAG_LFX2) || !wr32(fh, sizeof(LayerFx) - FXINFO_V1) ||
+                  !wr(fh, (UBYTE *)l->fx + FXINFO_V1, sizeof(LayerFx) - FXINFO_V1)))
         return FALSE;
     return wr32(fh, 0);
 }
@@ -430,6 +438,10 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
                 adjust_sanitize(l->adj);
             } else
                 Seek(fh, len, OFFSET_CURRENT);
+        } else if (tag == TAG_AEXT && len > 0 && len <= (ULONG)sizeof(((AdjInfo *)0)->x) && !(len & 3) && l->adj) {
+            if (!rd(fh, l->adj->x, len))
+                break;
+            adjust_sanitize(l->adj);
         } else if (tag == TAG_ALVL && len == sizeof(((AdjInfo *)0)->lv) && l->adj) {
             if (!rd(fh, l->adj->lv, len))
                 break;
@@ -440,11 +452,15 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
                 break;
             l->fill = (UBYTE)v[0];
             l->lock = (UBYTE)(v[1] & LOCK_ALL);
-        } else if (tag == TAG_LFX && len == sizeof(LayerFx)) {
+        } else if (tag == TAG_LFX2 && len > 0 && len <= sizeof(LayerFx) - FXINFO_V1 && !(len & 3) && l->fx) {
+            if (!rd(fh, (UBYTE *)l->fx + FXINFO_V1, len))
+                break;
+            fx_sanitize(l->fx);
+        } else if (tag == TAG_LFX && len == FXINFO_V1) {
             if (l->fx)
                 FreeVec(l->fx);         /* doppelter Abschnitt */
-            if ((l->fx = AllocVec(sizeof(LayerFx), MEMF_ANY))) {
-                if (!rd(fh, l->fx, sizeof(LayerFx)))
+            if ((l->fx = AllocVec(sizeof(LayerFx), MEMF_ANY | MEMF_CLEAR))) {
+                if (!rd(fh, l->fx, FXINFO_V1))
                     break;
                 fx_sanitize(l->fx);
             } else

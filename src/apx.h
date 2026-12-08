@@ -68,11 +68,14 @@ typedef struct Ovf {
 typedef struct { LONG n; LONG x[CURVE_MAXPTS], y[CURVE_MAXPTS]; } Curve;
 
 /* Korrekturebene: welche Korrektur (CMD_ADJ_*) mit welchen Werten */
+#define ADJ_NX 18               /* Zusatzwerte: Werte 6.. eines Reglersatzes */
+#define ADJ_NV (6 + ADJ_NX)
 typedef struct AdjInfo {
     LONG cmd;
     LONG v[6];
     Curve curves[4];
     LONG lv[3][5];              /* Levels je Kanal R, G, B (wie v[0..4]); Gamma 0 = neutral */
+    LONG x[ADJ_NX];             /* weitere Werte (ab 0.8: Color Balance, Channel Mixer ...), .aps "AEXT" */
 } AdjInfo;
 #define ADJINFO_V1 ((LONG)(sizeof(LONG) * 7 + sizeof(Curve) * 4))   /* Groesse bis 0.6 (ohne lv) */
 
@@ -88,8 +91,27 @@ typedef struct LayerFx {
     ULONG gl_color;
     LONG st_on, st_size, st_opacity;                        /* Kontur aussen */
     ULONG st_color;
+    /* ab 0.8 (.aps "LFX2"; "LFX" behaelt die Groesse FXINFO_V1) */
+    LONG is_on, is_opacity, is_angle, is_dist, is_size;    /* Schatten nach innen */
+    ULONG is_color;
+    LONG ig_on, ig_opacity, ig_size;                        /* Schein nach innen */
+    ULONG ig_color;
+    LONG bv_on, bv_depth, bv_size, bv_angle, bv_hi_op, bv_sh_op;  /* Abgeflachte Kante und Relief */
+    LONG sa_on, sa_opacity, sa_angle, sa_dist, sa_size;    /* Glanz */
+    ULONG sa_color;
+    LONG co_on, co_opacity;                                 /* Farbueberlagerung */
+    ULONG co_color;
+    LONG go_on, go_opacity, go_angle, go_reverse;           /* Verlaufsueberlagerung */
+    ULONG go_c0, go_c1;
+    LONG hidden;                /* Effekte ausgeblendet (Hide All Effects) */
+    LONG reserve[3];
 } LayerFx;
-enum { FX_SHADOW, FX_GLOW, FX_STROKE, FX_COUNT };
+#define FXINFO_V1 (15 * 4)      /* Groesse von LayerFx bis 0.7 */
+/* unter der Ebene: Schatten, Schein, Kontur; darueber (auf die Ebene begrenzt) der Rest */
+enum { FX_SHADOW, FX_GLOW, FX_STROKE, FX_GRADOV, FX_COLOROV, FX_SATIN, FX_IGLOW, FX_ISHADOW,
+       FX_BEVSH, FX_BEVHI, FX_COUNT };
+#define FX_UNDER 3
+extern const UBYTE fx_mode[FX_COUNT];   /* Mischmodus je Effekt */
 
 typedef struct APLayer {
     Tile **tiles;               /* tw*th Zeiger, NULL = leer */
@@ -504,6 +526,7 @@ extern AdjInfo *adj_curves_target;
 /* filter.c: Korrekturebenen */
 void adjust_defaults(AdjInfo *a, LONG cmd);
 void adjust_sanitize(AdjInfo *a);   /* Werte aus einer Datei pruefen */
+BOOL adjust_has_dialog(LONG cmd);   /* neue Korrektur mit eigenem Fenster */
 void fx_sanitize(LayerFx *f);
 void adjust_apply(const AdjInfo *a, ULONG *p, LONG n);
 BOOL adjust_dialog(AdjInfo *a, void (*preview)(void));
@@ -555,6 +578,10 @@ void fx_free_cache(Layer *l, Doc *d);
 void fx_process(void);
 void fx_dialog(void);
 void fx_clear(void);
+void fx_copy(void);
+void fx_paste(void);
+void fx_hide_all(void);
+BOOL fx_can_paste(void);
 void mask_blur(UBYTE *m, LONG stride, LONG x0, LONG y0, LONG x1, LONG y1, LONG r);
 void tool_bucket(LONG x, LONG y);
 void edit_fill(void);
@@ -618,6 +645,7 @@ LONG adjust_sliders(LONG cmd, DlgSlider *out);
 #define DLG_COLOR (-2)          /* min = max = DLG_COLOR: Farbfeld, Klick = Farbwaehler */
 #define DLG_CHOICE (-3)         /* min = max = DLG_CHOICE: Knopfgruppe, unit = "A|B|C" */
 #define DLG_PALETTE (-4)        /* min = max = DLG_PALETTE: Farbtabelle (ui_dialog_palette) */
+#define DLG_LABEL (-5)          /* min = max = DLG_LABEL: Abschnittstitel ohne Wert */
 void ui_dialog_palette(const ULONG *col, const LONG *n);
 BOOL dialog_run(const char *title, DlgSlider *sl, LONG n, void (*preview)(void));
 BOOL ui_color_picker(const char *title, ULONG *color);
@@ -715,8 +743,19 @@ enum {
     CMD_ADJ_THRESH, CMD_ADJ_POSTER, CMD_ADJ_CURVES,
     CMD_FLT_GAUSS, CMD_FLT_UNSHARP, CMD_FLT_NOISE, CMD_FLT_EMBOSS, CMD_FLT_MOSAIC,
     CMD_FLT_MOTION, CMD_FLT_BOX, CMD_FLT_MEDIAN, CMD_FLT_SHARPEN, CMD_FLT_SHARPEN_MORE,
-    CMD_FLT_HIGHPASS, CMD_FLT_EDGES, CMD_FLT_QUANT, CMD_FLT_LAST
+    CMD_FLT_HIGHPASS, CMD_FLT_EDGES, CMD_FLT_QUANT, CMD_FLT_LAST,
+    /* ab 0.8 - nur hinten anfuegen: die Nummern der Korrekturen stehen in .aps-Dateien */
+    CMD_ADJ_EXPOSURE, CMD_ADJ_VIBRANCE, CMD_ADJ_COLORBAL, CMD_ADJ_BW, CMD_ADJ_PHOTOFLT,
+    CMD_ADJ_CHMIX, CMD_ADJ_GRADMAP, CMD_ADJ_SELCOLOR, CMD_ADJ_SHADOWHI, CMD_ADJ_EQUALIZE,
+    CMD_AUTO_TONE, CMD_AUTO_CONTRAST, CMD_AUTO_COLOR,
+    CMD_NADJ_EXPOSURE, CMD_NADJ_VIBRANCE, CMD_NADJ_COLORBAL, CMD_NADJ_BW, CMD_NADJ_PHOTOFLT,
+    CMD_NADJ_CHMIX, CMD_NADJ_GRADMAP, CMD_NADJ_SELCOLOR,
+    CMD_FX_COPY, CMD_FX_PASTE, CMD_FX_HIDE_ALL,
+    CMD_COUNT
 };
+#define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
+#define CMD_ADJ2_LAST  CMD_AUTO_COLOR
+BOOL cmd_is_adjust(LONG cmd);       /* Korrektur (kein Filter): nicht "Last Filter" */
 
 /* ---- Lineale und Hilfslinien (guides.c) ---- */
 #define RULER_SZ 16

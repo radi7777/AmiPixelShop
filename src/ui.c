@@ -72,17 +72,24 @@ static const MenuItem m_edit[] = {
 static const MenuItem m_adjust[] = {
     { "Brightness/Contrast...", "", CMD_ADJ_BRICON },
     { "Levels...", "Ctrl+L", CMD_ADJ_LEVELS },
-    { "Curves...", "Ctrl+M", CMD_ADJ_CURVES }, SEP,
+    { "Curves...", "Ctrl+M", CMD_ADJ_CURVES }, { "Exposure...", "", CMD_ADJ_EXPOSURE }, SEP,
+    { "Vibrance...", "", CMD_ADJ_VIBRANCE },
     { "Hue/Saturation...", "Ctrl+U", CMD_ADJ_HUESAT },
-    { "Desaturate", "Shift+Ctrl+U", CMD_ADJ_DESAT }, SEP,
+    { "Desaturate", "Shift+Ctrl+U", CMD_ADJ_DESAT },
+    { "Color Balance...", "", CMD_ADJ_COLORBAL }, { "Black & White...", "", CMD_ADJ_BW },
+    { "Photo Filter...", "", CMD_ADJ_PHOTOFLT }, { "Channel Mixer...", "", CMD_ADJ_CHMIX }, SEP,
     { "Invert", "Ctrl+I", CMD_ADJ_INVERT },
-    { "Threshold...", "", CMD_ADJ_THRESH }, { "Posterize...", "", CMD_ADJ_POSTER }, END };
+    { "Threshold...", "", CMD_ADJ_THRESH }, { "Posterize...", "", CMD_ADJ_POSTER },
+    { "Gradient Map...", "", CMD_ADJ_GRADMAP }, SEP,
+    { "Shadows/Highlights...", "", CMD_ADJ_SHADOWHI }, { "Equalize", "", CMD_ADJ_EQUALIZE }, END };
 static const MenuItem m_irot[] = {
     { "180°", "", CMD_IROT180 }, { "90° Clockwise", "", CMD_IROT90CW },
     { "90° Counter Clockwise", "", CMD_IROT90CCW }, { "Arbitrary...", "", CMD_IROT_ARB }, SEP,
     { "Flip Canvas Horizontal", "", CMD_IFLIP_H }, { "Flip Canvas Vertical", "", CMD_IFLIP_V }, END };
 static const MenuItem m_image[] = {
     SUB("Adjustments", m_adjust), SEP,
+    { "Auto Tone", "", CMD_AUTO_TONE }, { "Auto Contrast", "", CMD_AUTO_CONTRAST },
+    { "Auto Color", "", CMD_AUTO_COLOR }, SEP,
     { "Image Size...", "Alt+Ctrl+I", CMD_IMAGE_SIZE }, { "Canvas Size...", "Alt+Ctrl+C", CMD_CANVAS_SIZE },
     SUB("Image Rotation", m_irot),
     { "Crop", "", CMD_CROP }, { "Trim", "", CMD_TRIM }, { "Reveal All", "", CMD_REVEAL_ALL }, SEP,
@@ -91,7 +98,10 @@ static const MenuItem m_lnew[] = {
     { "Layer", "Shift+Ctrl+N", CMD_LAYER_NEW }, { "Group", "", CMD_GROUP_NEW }, SEP,
     { "Layer via Copy", "Ctrl+J", CMD_LAYER_VIA_COPY }, { "Layer via Cut", "Shift+Ctrl+J", CMD_LAYER_VIA_CUT }, END };
 static const MenuItem m_lstyle[] = {
-    { "Layer Style...", "", CMD_LAYER_STYLE }, { "Clear Layer Style", "", CMD_LAYER_STYLE_CLEAR }, END };
+    { "Layer Style...", "", CMD_LAYER_STYLE }, SEP,
+    { "Copy Layer Style", "", CMD_FX_COPY }, { "Paste Layer Style", "", CMD_FX_PASTE },
+    { "Clear Layer Style", "", CMD_LAYER_STYLE_CLEAR }, SEP,
+    { "Hide/Show All Effects", "", CMD_FX_HIDE_ALL }, END };
 static const MenuItem m_lmask[] = {
     { "Reveal All", "", CMD_MASK_REVEAL_ALL }, { "Hide All", "", CMD_MASK_HIDE_ALL },
     { "Reveal Selection", "", CMD_MASK_REVEAL_SEL }, SEP,
@@ -99,10 +109,13 @@ static const MenuItem m_lmask[] = {
     { "Disable/Enable", "Shift+click", CMD_MASK_TOGGLE }, END };
 static const MenuItem m_nadj[] = {
     { "Brightness/Contrast", "", CMD_NADJ_BRICON }, { "Levels", "", CMD_NADJ_LEVELS },
-    { "Curves...", "", CMD_NADJ_CURVES }, SEP,
-    { "Hue/Saturation", "", CMD_NADJ_HUESAT }, { "Desaturate", "", CMD_NADJ_DESAT }, SEP,
+    { "Curves...", "", CMD_NADJ_CURVES }, { "Exposure", "", CMD_NADJ_EXPOSURE }, SEP,
+    { "Vibrance", "", CMD_NADJ_VIBRANCE },
+    { "Hue/Saturation", "", CMD_NADJ_HUESAT }, { "Desaturate", "", CMD_NADJ_DESAT },
+    { "Color Balance...", "", CMD_NADJ_COLORBAL }, { "Black & White...", "", CMD_NADJ_BW },
+    { "Photo Filter...", "", CMD_NADJ_PHOTOFLT }, { "Channel Mixer...", "", CMD_NADJ_CHMIX }, SEP,
     { "Invert", "", CMD_NADJ_INVERT }, { "Threshold", "", CMD_NADJ_THRESH },
-    { "Posterize", "", CMD_NADJ_POSTER }, END };
+    { "Posterize", "", CMD_NADJ_POSTER }, { "Gradient Map...", "", CMD_NADJ_GRADMAP }, END };
 static const MenuItem m_arrange[] = {
     { "Bring to Front", "Shift+Ctrl+]", CMD_LAYER_TOP }, { "Bring Forward", "Ctrl+]", CMD_LAYER_UP },
     { "Send Backward", "Ctrl+[", CMD_LAYER_DOWN }, { "Send to Back", "Shift+Ctrl+[", CMD_LAYER_BOTTOM }, END };
@@ -1824,13 +1837,13 @@ static void draw_layers_tab(LONG y)
             if (li == doc->active)          /* was wird bearbeitet: Ebene oder Maske */
                 frame((doc_target_is_mask() ? px + 76 : px + 34) + ind, ry + 2, 32, 32, 0xFFFFFFFF);
         }
-        if (fx_active(l->fx))
-            text_bold(SW - 26, ry + 4, "fx", li == doc->active ? 0xFFFFFFFF : COL_TEXT);
+        if (l->fx)          /* ausgeblendet (Hide All Effects): grau */
+            text_bold(SW - 26, ry + 4, "fx", l->fx->hidden ? COL_DIM : li == doc->active ? 0xFFFFFFFF : COL_TEXT);
         if (l->lock)
             draw_icon12(SW - 26, ry + 20, lock_icons[3], li == doc->active ? 0xFFFFFFFF : COL_DIM);
         {
             LONG nx = (l->kind == LK_GROUP ? (l->mask ? px + 108 : px + 76) : l->mask ? px + 114 : px + 72) + ind;
-            gfx_clip(nx, ry, fx_active(l->fx) ? SW - 30 : SW, ry + ROW_H);
+            gfx_clip(nx, ry, l->fx ? SW - 30 : SW, ry + ROW_H);
             text(nx, ry + 4, l->name, COL_TEXT);
             if (li + 1 < doc->nlayers && clip_base(li + 1) == li)   /* Basis einer Schnittmaske */
                 fill(nx, ry + 4 + FONT_H, text_width(l->name), 1, COL_TEXT);
@@ -2273,8 +2286,10 @@ static LONG pr_layout(LONG y0, BOOL draw)
         if (draw)
             text_bold(x, y, l->adj ? adjust_name(l->adj->cmd) : "Adjustment", COL_TEXT);
         y += 24;
-        if (l->adj && (l->adj->cmd == CMD_ADJ_CURVES || l->adj->cmd == CMD_ADJ_LEVELS)) {
-            pr_button(x, y, 120, l->adj->cmd == CMD_ADJ_CURVES ? "Edit Curves..." : "Edit Levels...",
+        if (l->adj && (l->adj->cmd == CMD_ADJ_CURVES || l->adj->cmd == CMD_ADJ_LEVELS ||
+                       adjust_has_dialog(l->adj->cmd))) {
+            pr_button(x, y, 120, l->adj->cmd == CMD_ADJ_CURVES ? "Edit Curves..." :
+                      l->adj->cmd == CMD_ADJ_LEVELS ? "Edit Levels..." : "Edit Settings...",
                       CMD_ADJ_EDIT, FALSE, draw);
             y += PR_ROW;
         } else if (!n) {
@@ -2776,8 +2791,10 @@ static BOOL cmd_enabled(LONG c)
         return l->kind == LK_ADJUST;
     case CMD_LAYER_STYLE: case CMD_LAYER_VIA_COPY:
         return l->kind == LK_PIXEL;
-    case CMD_LAYER_STYLE_CLEAR:
+    case CMD_LAYER_STYLE_CLEAR: case CMD_FX_COPY:
         return l->fx != NULL;
+    case CMD_FX_PASTE:
+        return fx_can_paste() && l->kind == LK_PIXEL;
     case CMD_FLT_LAST:
         return filter_last_name() != NULL;
     case CMD_NEXT_DOC: case CMD_CLOSE_ALL:
@@ -3481,7 +3498,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
                         do_command(CMD_ADJ_EDIT);
                         return TRUE;
                     }
-                    if (fx_active(l->fx) && x >= SW - 30) {
+                    if (l->fx && x >= SW - 30) {
                         ui_draw_tab();
                         ui_draw_panels();
                         do_command(CMD_LAYER_STYLE);
@@ -3671,7 +3688,7 @@ void ui_mouse_up(void)
 
 /* ---- Modaler Dialog ---- */
 
-#define DLG_MAX 24
+#define DLG_MAX 48
 static Slider dlg_sl[DLG_MAX];
 static LONG dlg_kind[DLG_MAX], dlg_iy[DLG_MAX], dlg_ix[DLG_MAX], dlg_colw;
 static LONG dlg_cx[DLG_MAX][8], dlg_cw[DLG_MAX][8], dlg_cn[DLG_MAX];
@@ -3737,13 +3754,15 @@ static void dlg_draw(void)
     for (i = 0; i < dlg_n; i++) {
         if (dlg_kind[i] == DLG_CHECK)
             dlg_check(dlg_ix[i], dlg_iy[i], dlg_sl[i].label, *dlg_sl[i].val != 0);
+        else if (dlg_kind[i] == DLG_LABEL)
+            text_bold(dlg_ix[i], dlg_iy[i], dlg_sl[i].label, COL_TEXT);
         else if (dlg_kind[i] == DLG_COLOR) {
-            text(dlg_x0 + 16, dlg_iy[i], dlg_sl[i].label, COL_DIM);
+            text(dlg_ix[i], dlg_iy[i], dlg_sl[i].label, COL_DIM);
             fill(dlg_sl[i].tx, dlg_iy[i] - 1, 40, 18, 0xFF000000 | (ULONG)*dlg_sl[i].val);
             frame(dlg_sl[i].tx, dlg_iy[i] - 1, 40, 18, 0xFFE0E0E0);
             text(dlg_sl[i].tx + 50, dlg_iy[i], "click to choose", COL_DIM);
         } else if (dlg_kind[i] == DLG_CHOICE) {
-            text(dlg_x0 + 16, dlg_iy[i], dlg_sl[i].label, COL_DIM);
+            text(dlg_ix[i], dlg_iy[i], dlg_sl[i].label, COL_DIM);
             dlg_choice(i, dlg_sl[i].tx, dlg_iy[i], TRUE);
         } else if (dlg_kind[i] == DLG_PALETTE) {
             LONG k, n = dlg_npal ? *dlg_npal : 0, px0 = dlg_sl[i].tx, py0 = dlg_iy[i];
@@ -3758,7 +3777,7 @@ static void dlg_draw(void)
             fill(dlg_x0 + 16, py0 + FONT_H + 2, 60, FONT_H, COL_BAR);
             text(dlg_x0 + 16, py0 + FONT_H + 2, buf, COL_TEXT);
         } else
-            slider_draw(&dlg_sl[i], dlg_x0 + 16, dlg_iy[i]);
+            slider_draw(&dlg_sl[i], dlg_ix[i], dlg_iy[i]);
     }
     fill(dlg_okx, dlg_by, 86, 26, COL_ACCENT);
     frame(dlg_okx, dlg_by, 86, 26, COL_LINE);
@@ -3829,17 +3848,44 @@ BOOL dialog_run(const char *title, DlgSlider *ds, LONG n, void (*preview)(void))
             dlg_iy[i] = y + (i % half) * 26;
         }
         y += half * 26 + 8;
-    } else
+    } else {
+        /* untereinander; passt es nicht auf den Bildschirm, an Abschnitten
+         * (Haekchen, Titel) in weitere Spalten umbrechen */
+        LONG col[DLG_MAX], ncol = 1, ytop = y, ymax = cvy + cvh - 60, yend = y, pitch = dlg_w - 16;
         for (i = 0; i < n; i++) {
-            if (dlg_kind[i] == DLG_CHECK && i > 0)
-                y += 8;         /* Abstand vor einem neuen Abschnitt */
+            BOOL sect = (dlg_kind[i] == DLG_CHECK || dlg_kind[i] == DLG_LABEL) && i > 0;
+            if (sect) {
+                LONG k, sh = 8;
+                for (k = i; k < n && (k == i || (dlg_kind[k] != DLG_CHECK && dlg_kind[k] != DLG_LABEL)); k++)
+                    sh += dlg_kind[k] == DLG_PALETTE ? 8 * 11 + 10 : dlg_kind[k] ? 30 : 34;
+                if (y + sh > ymax && y > ytop) {
+                    ncol++;
+                    y = ytop;
+                } else
+                    y += 8;     /* Abstand vor einem neuen Abschnitt */
+            }
+            col[i] = ncol - 1;
             dlg_iy[i] = y;
-            dlg_ix[i] = dlg_x0 + 16;
-            dlg_sl[i].x = dlg_x0 + 16;
             dlg_sl[i].y = y;
-            dlg_sl[i].tx = dlg_x0 + 16 + lw + 6;
             y += dlg_kind[i] == DLG_PALETTE ? 8 * 11 + 10 : dlg_kind[i] ? 30 : 34;
+            if (y > yend)
+                yend = y;
         }
+        if (ncol > 1) {
+            dlg_w = 16 + ncol * pitch;
+            dlg_x0 = cvx + cvw - dlg_w - 16;
+            if (dlg_x0 < cvx)
+                dlg_x0 = cvx;
+            dlg_colw = pitch - 8;
+        }
+        for (i = 0; i < n; i++) {
+            LONG x = dlg_x0 + 16 + col[i] * pitch;
+            dlg_ix[i] = x;
+            dlg_sl[i].x = x;
+            dlg_sl[i].tx = x + lw + 6;
+        }
+        y = yend;
+    }
     dlg_h = y - dlg_y0 + 52;
     dlg_okx = dlg_x0 + dlg_w - 200;
     dlg_cax = dlg_x0 + dlg_w - 106;
@@ -3878,7 +3924,7 @@ BOOL dialog_run(const char *title, DlgSlider *ds, LONG n, void (*preview)(void))
             case IDCMP_MOUSEBUTTONS:
                 if (code == SELECTDOWN) {
                     for (i = 0; i < n; i++)
-                        if (dlg_kind[i] && dlg_kind[i] != DLG_PALETTE && my >= dlg_iy[i] - 4 && my < dlg_iy[i] + 22 &&
+                        if (dlg_kind[i] && dlg_kind[i] != DLG_PALETTE && dlg_kind[i] != DLG_LABEL && my >= dlg_iy[i] - 4 && my < dlg_iy[i] + 22 &&
                             mx >= dlg_ix[i] - 4 && mx < dlg_ix[i] + dlg_colw - 8) {
                             if (dlg_kind[i] == DLG_CHECK)
                                 *dlg_sl[i].val = !*dlg_sl[i].val;

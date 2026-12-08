@@ -24,8 +24,8 @@ typedef struct Filter {
     LONG cmd;
     const char *name;           /* Dialogtitel und Undo-Name */
     LONG n;                     /* Anzahl Regler (0 = ohne Dialog) */
-    DlgSlider sl[6];
-    LONG val[6];
+    DlgSlider sl[ADJ_NV];       /* 0..5 = AdjInfo.v, ab 6 = AdjInfo.x */
+    LONG val[ADJ_NV];
     BOOL premul;                /* Nachbarschaftsfilter: vormultipliziert rechnen */
     LONG (*margin)(const LONG *v);
     void (*run)(ULONG *buf, LONG w, LONG h, const LONG *v, LONG ox, LONG oy);
@@ -1182,6 +1182,426 @@ static BOOL curves_custom(void (*prev)(void))
     return curves_dialog(prev);
 }
 
+/* ==== Korrekturen ab 0.8 (Photoshop: Image > Adjustments) ====
+ * Alle rechnen auf ARGB straight; Werte 0..5 = AdjInfo.v, 6.. = AdjInfo.x.
+ * Pro Pixel ganzzahlig (Gleitkomma -> Ganzzahl ist auf dem 68k langsam),
+ * Tabellen werden nur bei geaenderten Werten neu gebaut. */
+
+#define LUMA(r, g, b) (((r) * 77 + (g) * 150 + (b) * 29) >> 8)
+
+static UBYTE srgb_tab_ok;
+static UWORD s2l[256];          /* sRGB -> linear, 0..4095 */
+static UBYTE l2s[4096];         /* linear -> sRGB */
+
+static void srgb_tables(void)
+{
+    LONG i;
+    if (srgb_tab_ok)
+        return;
+    for (i = 0; i < 256; i++) {
+        float c = i / 255.0f;
+        c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+        s2l[i] = (UWORD)(c * 4095.0f + 0.5f);
+    }
+    for (i = 0; i < 4096; i++) {
+        float c = i / 4095.0f;
+        c = c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+        l2s[i] = clamp255((LONG)(c * 255.0f + 0.5f));
+    }
+    srgb_tab_ok = 1;
+}
+
+/* HSL (h 0..359, s 0..255, l 0..255) -> RGB */
+static ULONG hsl_rgb(LONG h, LONG s, LONG l)
+{
+    LONG q = l < 128 ? l * (255 + s) / 255 : l + s - l * s / 255, p = 2 * l - q, k, c[3];
+    for (k = 0; k < 3; k++) {
+        LONG t = h + (k == 0 ? 120 : k == 1 ? 0 : -120), v;
+        while (t < 0) t += 360;
+        while (t >= 360) t -= 360;
+        if (t < 60) v = p + (q - p) * t / 60;
+        else if (t < 180) v = q;
+        else if (t < 240) v = p + (q - p) * (240 - t) / 60;
+        else v = p;
+        c[k] = clamp255(v);
+    }
+    return ((ULONG)c[0] << 16) | ((ULONG)c[1] << 8) | (ULONG)c[2];
+}
+
+/* --- Exposure: Belichtung (Blenden), Versatz, Gamma; linear gerechnet wie Photoshop --- */
+static void run_exposure(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    static LONG kv[3] = { -99999 };
+    static UBYTE lut[256];
+    LONG i, n = w * h;
+    if (kv[0] != v[0] || kv[1] != v[1] || kv[2] != v[2]) {
+        float m = powf(2.0f, v[0] / 100.0f), off = v[1] / 100.0f, ig = 100.0f / (v[2] > 0 ? v[2] : 1);
+        srgb_tables();
+        for (i = 0; i < 256; i++) {
+            float c = s2l[i] / 4095.0f * m + off;
+            LONG k;
+            if (c < 0.0f) c = 0.0f;
+            if (c > 1.0f) c = 1.0f;
+            c = powf(c, ig);
+            k = (LONG)(c * 4095.0f + 0.5f);
+            lut[i] = l2s[k < 0 ? 0 : k > 4095 ? 4095 : k];
+        }
+        kv[0] = v[0]; kv[1] = v[1]; kv[2] = v[2];
+    }
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        p[i] = (c & 0xFF000000) | ((ULONG)lut[(c >> 16) & 0xFF] << 16) |
+               ((ULONG)lut[(c >> 8) & 0xFF] << 8) | lut[c & 0xFF];
+    }
+}
+
+/* --- Vibrance: wenig gesaettigte Farben staerker, dann Saturation gleichmaessig --- */
+static void run_vibrance(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h, vib = v[0], sat = 256 + v[1] * 256 / 100;
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF, l, mx, mn, s, f;
+        if (!(c >> 24))
+            continue;
+        mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        s = mx ? (mx - mn) * 256 / mx : 0;              /* Saettigung 0..256 */
+        /* Vibrance: Faktor um so groesser, je weniger gesaettigt */
+        f = 256 + vib * (256 - s) / 100;
+        f = f * sat >> 8;
+        if (f == 256)
+            continue;
+        l = LUMA(r, g, b);
+        r = clamp255(l + ((r - l) * f >> 8));
+        g = clamp255(l + ((g - l) * f >> 8));
+        b = clamp255(l + ((b - l) * f >> 8));
+        p[i] = (c & 0xFF000000) | ((ULONG)r << 16) | ((ULONG)g << 8) | (ULONG)b;
+    }
+}
+
+/* --- Color Balance: Tiefen/Mitten/Lichter je Kanal (Gewichte wie GIMP), optional
+ * Luminanz erhalten. Werte: 1-3 Tiefen, 5-7 Mitten, 9-11 Lichter, 12 Luminanz --- */
+static void run_colorbal(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    static LONG kv[9] = { -99999 };
+    static UBYTE lut[3][256];
+    LONG i, k, n = w * h;
+    if (memcmp(kv, v + 1, sizeof(LONG) * 3) || memcmp(kv + 3, v + 5, sizeof(LONG) * 3) ||
+        memcmp(kv + 6, v + 9, sizeof(LONG) * 3)) {
+        for (k = 0; k < 3; k++)
+            for (i = 0; i < 256; i++) {
+                float l = i / 255.0f, a = 0.25f, b = 0.333f, sc = 0.7f, o;
+                float ws = (l - b) / -a + 0.5f, wm1 = (l - b) / a + 0.5f, wm2 = (l + b - 1.0f) / -a + 0.5f;
+                float wh = (l + b - 1.0f) / a + 0.5f;
+                ws = ws < 0 ? 0 : ws > 1 ? 1 : ws;
+                wm1 = wm1 < 0 ? 0 : wm1 > 1 ? 1 : wm1;
+                wm2 = wm2 < 0 ? 0 : wm2 > 1 ? 1 : wm2;
+                wh = wh < 0 ? 0 : wh > 1 ? 1 : wh;
+                o = l + v[1 + k] / 100.0f * ws * sc + v[5 + k] / 100.0f * wm1 * wm2 * sc +
+                    v[9 + k] / 100.0f * wh * sc;
+                lut[k][i] = clamp255((LONG)(o * 255.0f + 0.5f));
+            }
+        memcpy(kv, v + 1, sizeof(LONG) * 3);
+        memcpy(kv + 3, v + 5, sizeof(LONG) * 3);
+        memcpy(kv + 6, v + 9, sizeof(LONG) * 3);
+    }
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        LONG nr = lut[0][r], ng = lut[1][g], nb = lut[2][b];
+        if (v[12]) {
+            /* HSL-Helligkeit (max+min)/2 des Originals erhalten */
+            LONG lo = ((r > g ? (r > b ? r : b) : (g > b ? g : b)) + (r < g ? (r < b ? r : b) : (g < b ? g : b))) / 2;
+            LONG ln = ((nr > ng ? (nr > nb ? nr : nb) : (ng > nb ? ng : nb)) +
+                       (nr < ng ? (nr < nb ? nr : nb) : (ng < nb ? ng : nb))) / 2;
+            if (ln > lo && ln > 0) {
+                nr = nr * lo / ln; ng = ng * lo / ln; nb = nb * lo / ln;
+            } else if (ln < lo && ln < 255) {
+                nr += (255 - nr) * (lo - ln) / (255 - ln);
+                ng += (255 - ng) * (lo - ln) / (255 - ln);
+                nb += (255 - nb) * (lo - ln) / (255 - ln);
+            }
+        }
+        p[i] = (c & 0xFF000000) | ((ULONG)nr << 16) | ((ULONG)ng << 8) | (ULONG)nb;
+    }
+}
+
+/* --- Black & White: Grau aus Rot/Gelb/Gruen/Cyan/Blau/Magenta-Anteilen (in %),
+ * optional getoent. Werte 0-5 Farben, 6 Tint, 7 Farbton, 8 Saettigung --- */
+static void run_bw(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h;
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF, mx, md, mn, wp, ws, y;
+        /* Primaerfarbe = groesster Kanal, Sekundaerfarbe = Mischung der zwei groessten */
+        if (r >= g && r >= b) {
+            mx = r; wp = v[0];
+            if (g >= b) { md = g; mn = b; ws = v[1]; } else { md = b; mn = g; ws = v[5]; }
+        } else if (g >= b) {
+            mx = g; wp = v[2];
+            if (r >= b) { md = r; mn = b; ws = v[1]; } else { md = b; mn = r; ws = v[3]; }
+        } else {
+            mx = b; wp = v[4];
+            if (g >= r) { md = g; mn = r; ws = v[3]; } else { md = r; mn = g; ws = v[5]; }
+        }
+        y = clamp255(mn + ((md - mn) * ws + (mx - md) * wp) / 100);
+        if (v[6] && v[8])
+            p[i] = (c & 0xFF000000) | hsl_rgb(v[7], v[8] * 255 / 100, y);
+        else
+            p[i] = (c & 0xFF000000) | ((ULONG)y * 0x010101);
+    }
+}
+
+/* --- Photo Filter: Farbe multiplizieren, mit Dichte mischen, Luminanz erhalten --- */
+static void run_photoflt(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h, cr = (v[0] >> 16) & 0xFF, cg = (v[0] >> 8) & 0xFF, cb = v[0] & 0xFF, d = v[1] * 256 / 100;
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF, nr, ng, nb;
+        nr = r + (((r * cr + 127) / 255 - r) * d >> 8);
+        ng = g + (((g * cg + 127) / 255 - g) * d >> 8);
+        nb = b + (((b * cb + 127) / 255 - b) * d >> 8);
+        if (v[2]) {
+            LONG lo = LUMA(r, g, b), ln = LUMA(nr, ng, nb);
+            if (ln > 0) {
+                nr = nr * lo / ln; ng = ng * lo / ln; nb = nb * lo / ln;
+            } else
+                nr = ng = nb = lo;
+        }
+        p[i] = (c & 0xFF000000) | ((ULONG)clamp255(nr) << 16) | ((ULONG)clamp255(ng) << 8) | clamp255(nb);
+    }
+}
+
+/* --- Channel Mixer: je Ausgabekanal R/G/B/Konstante in %, optional einfarbig.
+ * Werte: 1-4 Rot, 6-9 Gruen, 11-14 Blau, 15 Monochrome --- */
+static void run_chmix(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h, k, m[3][4];
+    for (k = 0; k < 3; k++) {
+        const LONG *s = v + (v[15] ? 1 : 1 + k * 5);    /* Monochrome: Rot-Zeile fuer alle */
+        m[k][0] = s[0] * 256 / 100;
+        m[k][1] = s[1] * 256 / 100;
+        m[k][2] = s[2] * 256 / 100;
+        m[k][3] = s[3] * 255 * 256 / 100;
+    }
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF, o[3];
+        for (k = 0; k < 3; k++)
+            o[k] = clamp255((r * m[k][0] + g * m[k][1] + b * m[k][2] + m[k][3] + 128) >> 8);
+        p[i] = (c & 0xFF000000) | ((ULONG)o[0] << 16) | ((ULONG)o[1] << 8) | (ULONG)o[2];
+    }
+}
+
+/* --- Gradient Map: Helligkeit -> Verlauf Farbe 1 .. Farbe 2 (optional umgekehrt) --- */
+static void run_gradmap(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG lut[256], c0 = v[2] ? (ULONG)v[1] : (ULONG)v[0], c1 = v[2] ? (ULONG)v[0] : (ULONG)v[1];
+    LONG i, n = w * h;
+    for (i = 0; i < 256; i++)
+        lut[i] = lerp_px(c0 & 0xFFFFFF, c1 & 0xFFFFFF, i) & 0xFFFFFF;
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        p[i] = (c & 0xFF000000) | lut[LUMA((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF)];
+    }
+}
+
+/* --- Shadows/Highlights: weiche Helligkeit der Umgebung (Radius) bestimmt, wie
+ * stark Tiefen aufgehellt bzw. Lichter abgedunkelt werden.
+ * Werte: 1 Tiefen %, 2 Tiefen-Tonbreite %, 4 Lichter %, 5 Lichter-Tonbreite %, 6 Radius --- */
+static LONG margin_shadowhi(const LONG *v)
+{
+    return v[6] * 3;
+}
+
+static void box_pass(UWORD *a, UWORD *t, LONG w, LONG h, LONG r, BOOL horiz)
+{
+    LONG x, y, n = horiz ? w : h, m = horiz ? h : w, st = horiz ? 1 : w, ln = horiz ? w : 1;
+    LONG d = 2 * r + 1;
+    for (y = 0; y < m; y++) {
+        UWORD *s = a + y * ln;
+        LONG sum = 0, k;
+        for (k = -r; k <= r; k++)
+            sum += s[(k < 0 ? 0 : k >= n ? n - 1 : k) * st];
+        for (x = 0; x < n; x++) {
+            LONG ia = x + r + 1, ir = x - r;
+            t[x] = (UWORD)(sum / d);
+            sum += s[(ia >= n ? n - 1 : ia) * st] - s[(ir < 0 ? 0 : ir) * st];
+        }
+        for (x = 0; x < n; x++)
+            s[x * st] = t[x];
+    }
+}
+
+static void run_shadowhi(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    UWORD *L = AllocVec(w * h * 2, MEMF_ANY), *t = AllocVec((w > h ? w : h) * 2, MEMF_ANY);
+    LONG i, k, n = w * h, r = v[6] > 0 ? v[6] : 1;
+    LONG ts = v[2] * 255 / 100, th = v[5] * 255 / 100;
+    if (!L || !t) {
+        if (L) FreeVec(L);
+        if (t) FreeVec(t);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        L[i] = (UWORD)LUMA((p[i] >> 16) & 0xFF, (p[i] >> 8) & 0xFF, p[i] & 0xFF);
+    for (k = 0; k < 3; k++) {       /* 3 Boxpaesse ~ Gauss */
+        box_pass(L, t, w, h, r, TRUE);
+        box_pass(L, t, w, h, r, FALSE);
+    }
+    for (i = 0; i < n; i++) {
+        ULONG c = p[i];
+        LONG rr = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF, lb = L[i], l = LUMA(rr, g, b), d = 0;
+        if (ts > 0 && lb < ts)          /* Tiefen aufhellen */
+            d += v[1] * (ts - lb) * (255 - lb) * 7 / (ts * 1000);
+        if (th > 0 && lb > 255 - th)    /* Lichter abdunkeln */
+            d -= v[4] * (lb - (255 - th)) * lb * 7 / (th * 1000);
+        if (!d)
+            continue;
+        if (d > 0 && l >= 8) {          /* proportional: Farben bleiben erhalten */
+            LONG f = (l + d) * 256 / l;
+            rr = rr * f >> 8; g = g * f >> 8; b = b * f >> 8;
+        } else if (d < 0 && l > 0) {
+            LONG f = (l + d) * 256 / l;
+            if (f < 0) f = 0;
+            rr = rr * f >> 8; g = g * f >> 8; b = b * f >> 8;
+        } else {
+            rr += d; g += d; b += d;
+        }
+        p[i] = (c & 0xFF000000) | ((ULONG)clamp255(rr) << 16) | ((ULONG)clamp255(g) << 8) | clamp255(b);
+    }
+    FreeVec(L);
+    FreeVec(t);
+}
+
+/* --- Equalize und Auto: Histogramm ueber den Bereich (mit Auswahl nur die
+ * ausgewaehlten Pixel), dann Tabellen --- */
+static void hist_area(const ULONG *p, LONG w, LONG h, LONG ox, LONG oy, ULONG hs[4][256])
+{
+    LONG x, y;
+    memset(hs, 0, sizeof(ULONG) * 4 * 256);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            ULONG c = p[y * w + x];
+            LONG gx = ox + x, gy = oy + y, r, g, b;
+            if (!(c >> 24))
+                continue;
+            if (doc->hassel && (gx >= doc->w || gy >= doc->h || doc->sel[gy * doc->w + gx] < 128))
+                continue;
+            r = (c >> 16) & 0xFF; g = (c >> 8) & 0xFF; b = c & 0xFF;
+            hs[0][r]++; hs[1][g]++; hs[2][b]++;
+            hs[3][LUMA(r, g, b)]++;
+        }
+}
+
+static void run_equalize(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    static ULONG hs[4][256];
+    ULONG tot = 0, sum = 0, first = 0;
+    LONG i;
+    hist_area(p, w, h, ox, oy, hs);
+    for (i = 0; i < 256; i++)
+        tot += hs[0][i] + hs[1][i] + hs[2][i];     /* ein gemeinsames Histogramm wie Photoshop */
+    for (i = 0; i < 256 && !first; i++)
+        first = hs[0][i] + hs[1][i] + hs[2][i];
+    if (tot <= first) {
+        for (i = 0; i < 256; i++) lut_r[i] = (UBYTE)i;
+    } else
+        for (i = 0; i < 256; i++) {
+            sum += hs[0][i] + hs[1][i] + hs[2][i];
+            lut_r[i] = clamp255((LONG)((float)(sum > first ? sum - first : 0) * 255.0f / (float)(tot - first) + 0.5f));
+        }
+    lut_all();
+    run_lut(p, w, h, v, ox, oy);
+}
+
+/* Schwarz-/Weisspunkt eines Histogramms mit 0,1 % Beschnitt */
+static void clip_points(const ULONG *hs, LONG *lo, LONG *hi)
+{
+    ULONG tot = 0, s = 0, lim;
+    LONG i;
+    for (i = 0; i < 256; i++)
+        tot += hs[i];
+    lim = tot / 1000;
+    for (*lo = 0; *lo < 255 && (s += hs[*lo]) <= lim; (*lo)++)
+        ;
+    s = 0;
+    for (*hi = 255; *hi > 0 && (s += hs[*hi]) <= lim; (*hi)--)
+        ;
+    if (*hi <= *lo) {
+        *lo = 0;
+        *hi = 255;
+    }
+}
+
+static void stretch(UBYTE *lut, LONG lo, LONG hi)
+{
+    LONG i;
+    for (i = 0; i < 256; i++)
+        lut[i] = clamp255((i - lo) * 255 / (hi - lo));
+}
+
+/* v[0]: 0 = Auto Tone (je Kanal), 1 = Auto Contrast (gemeinsam), 2 = Auto Color */
+static void run_auto(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    static ULONG hs[4][256];
+    LONG lo, hi, k, i;
+    UBYTE *lut[3];
+    lut[0] = lut_r; lut[1] = lut_g; lut[2] = lut_b;
+    hist_area(p, w, h, ox, oy, hs);
+    if (v[0] == 1) {
+        ULONG all[256];
+        LONG lo2, hi2;
+        for (i = 0; i < 256; i++)
+            all[i] = hs[0][i] + hs[1][i] + hs[2][i];
+        clip_points(all, &lo, &hi);
+        (void)lo2; (void)hi2;
+        stretch(lut_r, lo, hi);
+        lut_all();
+    } else
+        for (k = 0; k < 3; k++) {
+            clip_points(hs[k], &lo, &hi);
+            stretch(lut[k], lo, hi);
+        }
+    if (v[0] == 2) {
+        /* Mitten neutral: Mittelwert jedes Kanals bei mittlerer Helligkeit auf Grau ziehen */
+        float mean[3] = { 0, 0, 0 }, avg;
+        ULONG cnt = 0;
+        LONG x, y;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++) {
+                ULONG c = p[y * w + x];
+                LONG gx = ox + x, gy = oy + y, r, g, b, l;
+                if (!(c >> 24) || (doc->hassel && doc->sel[gy * doc->w + gx] < 128))
+                    continue;
+                r = lut_r[(c >> 16) & 0xFF]; g = lut_g[(c >> 8) & 0xFF]; b = lut_b[c & 0xFF];
+                l = LUMA(r, g, b);
+                if (l < 48 || l > 208)
+                    continue;
+                mean[0] += r; mean[1] += g; mean[2] += b;
+                cnt++;
+            }
+        if (cnt > 16) {
+            avg = (mean[0] + mean[1] + mean[2]) / (3.0f * cnt);
+            for (k = 0; k < 3; k++) {
+                float m = mean[k] / cnt, gm;
+                if (m < 1.0f || avg < 1.0f || m > 254.0f || avg > 254.0f)
+                    continue;
+                /* Gamma, das m auf avg abbildet; begrenzt, damit nichts kippt */
+                gm = logf(avg / 255.0f) / logf(m / 255.0f);
+                if (gm < 0.6f) gm = 0.6f;
+                if (gm > 1.6f) gm = 1.6f;
+                for (i = 0; i < 256; i++)
+                    lut[k][i] = clamp255((LONG)(255.0f * powf(lut[k][i] / 255.0f, gm) + 0.5f));
+            }
+        }
+    }
+    run_lut(p, w, h, v, ox, oy);
+}
+
 static Filter filters[] = {
     { CMD_ADJ_BRICON, "Brightness/Contrast", 2,
       { { "Brightness:", 0, -150, 150, "", 1 }, { "Contrast:", 0, -50, 100, "", 1 } },
@@ -1230,6 +1650,58 @@ static Filter filters[] = {
     { CMD_FLT_EDGES, "Find Edges", 0, { { 0 } }, { 0 }, FALSE, margin_one, run_edges, NULL },
     { CMD_FLT_QUANT, "Reduce Colors", 0, { { 0 } }, { QP_ADAPTIVE, QM_NORMAL, 32, QD_FS, 100, 1 },
       FALSE, NULL, run_quant, quant_dialog },
+    /* ab 0.8 */
+#define SLB(t) { t, 0, DLG_LABEL, DLG_LABEL, "", 1 }
+#define SCK(t) { t, 0, DLG_CHECK, DLG_CHECK, "", 1 }
+#define SCO(t) { t, 0, DLG_COLOR, DLG_COLOR, "", 1 }
+    { CMD_ADJ_EXPOSURE, "Exposure", 3,
+      { { "Exposure:", 0, -2000, 2000, "", 100 }, { "Offset:", 0, -50, 50, "", 100 },
+        { "Gamma Correction:", 0, 1, 999, "", 100 } },
+      { 0, 0, 100 }, FALSE, NULL, run_exposure, NULL },
+    { CMD_ADJ_VIBRANCE, "Vibrance", 2,
+      { { "Vibrance:", 0, -100, 100, "", 1 }, { "Saturation:", 0, -100, 100, "", 1 } },
+      { 0, 0 }, FALSE, NULL, run_vibrance, NULL },
+    { CMD_ADJ_COLORBAL, "Color Balance", 13,
+      { SLB("Shadows"), { "Cyan - Red:", 0, -100, 100, "", 1 }, { "Magenta - Green:", 0, -100, 100, "", 1 },
+        { "Yellow - Blue:", 0, -100, 100, "", 1 },
+        SLB("Midtones"), { "Cyan - Red:", 0, -100, 100, "", 1 }, { "Magenta - Green:", 0, -100, 100, "", 1 },
+        { "Yellow - Blue:", 0, -100, 100, "", 1 },
+        SLB("Highlights"), { "Cyan - Red:", 0, -100, 100, "", 1 }, { "Magenta - Green:", 0, -100, 100, "", 1 },
+        { "Yellow - Blue:", 0, -100, 100, "", 1 }, SCK("Preserve Luminosity") },
+      { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, FALSE, NULL, run_colorbal, NULL },
+    { CMD_ADJ_BW, "Black & White", 9,
+      { { "Reds:", 0, -200, 300, "%", 1 }, { "Yellows:", 0, -200, 300, "%", 1 },
+        { "Greens:", 0, -200, 300, "%", 1 }, { "Cyans:", 0, -200, 300, "%", 1 },
+        { "Blues:", 0, -200, 300, "%", 1 }, { "Magentas:", 0, -200, 300, "%", 1 },
+        SCK("Tint"), { "Hue:", 0, 0, 359, "°", 1 }, { "Saturation:", 0, 0, 100, "%", 1 } },
+      { 40, 60, 40, 60, 20, 80, 0, 42, 20 }, FALSE, NULL, run_bw, NULL },
+    { CMD_ADJ_PHOTOFLT, "Photo Filter", 3,
+      { SCO("Color:"), { "Density:", 0, 1, 100, "%", 1 }, SCK("Preserve Luminosity") },
+      { 0xEC8A00, 25, 1 }, FALSE, NULL, run_photoflt, NULL },
+    { CMD_ADJ_CHMIX, "Channel Mixer", 16,
+      { SLB("Red Output"), { "Red:", 0, -200, 200, "%", 1 }, { "Green:", 0, -200, 200, "%", 1 },
+        { "Blue:", 0, -200, 200, "%", 1 }, { "Constant:", 0, -200, 200, "%", 1 },
+        SLB("Green Output"), { "Red:", 0, -200, 200, "%", 1 }, { "Green:", 0, -200, 200, "%", 1 },
+        { "Blue:", 0, -200, 200, "%", 1 }, { "Constant:", 0, -200, 200, "%", 1 },
+        SLB("Blue Output"), { "Red:", 0, -200, 200, "%", 1 }, { "Green:", 0, -200, 200, "%", 1 },
+        { "Blue:", 0, -200, 200, "%", 1 }, { "Constant:", 0, -200, 200, "%", 1 },
+        SCK("Monochrome (uses Red Output)") },
+      { 0, 100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 100, 0, 0 }, FALSE, NULL, run_chmix, NULL },
+    { CMD_ADJ_GRADMAP, "Gradient Map", 3,
+      { SCO("Shadows:"), SCO("Highlights:"), SCK("Reverse") },
+      { 0x000000, 0xFFFFFF, 0 }, FALSE, NULL, run_gradmap, NULL },
+    { CMD_ADJ_SHADOWHI, "Shadows/Highlights", 7,
+      { SLB("Shadows"), { "Amount:", 0, 0, 100, "%", 1 }, { "Tone:", 0, 0, 100, "%", 1 },
+        SLB("Highlights"), { "Amount:", 0, 0, 100, "%", 1 }, { "Tone:", 0, 0, 100, "%", 1 },
+        { "Radius:", 0, 1, 200, "px", 1 } },
+      { 0, 35, 50, 0, 0, 50, 30 }, FALSE, margin_shadowhi, run_shadowhi, NULL },
+    { CMD_ADJ_EQUALIZE, "Equalize", 0, { { 0 } }, { 0 }, FALSE, NULL, run_equalize, NULL },
+    { CMD_AUTO_TONE, "Auto Tone", 0, { { 0 } }, { 0 }, FALSE, NULL, run_auto, NULL },
+    { CMD_AUTO_CONTRAST, "Auto Contrast", 0, { { 0 } }, { 1 }, FALSE, NULL, run_auto, NULL },
+    { CMD_AUTO_COLOR, "Auto Color", 0, { { 0 } }, { 2 }, FALSE, NULL, run_auto, NULL },
+#undef SLB
+#undef SCK
+#undef SCO
 };
 #define NFILTERS (sizeof(filters) / sizeof(filters[0]))
 
@@ -1287,6 +1759,10 @@ void filter_command(LONG cmd)
     cur = f;
     for (i = 0; i < f->n; i++)
         f->sl[i].val = &f->val[i];
+    if (f->cmd == CMD_ADJ_GRADMAP) {        /* wie Photoshop: Vordergrund -> Hintergrund */
+        f->val[0] = (LONG)(fg_color & 0xFFFFFF);
+        f->val[1] = (LONG)(bg_color & 0xFFFFFF);
+    }
 
     if (f->custom && cmd != CMD_FLT_LAST) {
         ok = f->custom(preview);
@@ -1304,7 +1780,7 @@ void filter_command(LONG cmd)
         fl_commit(f->name);
         if (f->cmd == CMD_FLT_QUANT)
             quant_store();
-        if (f->cmd >= CMD_FLT_GAUSS)
+        if (f->cmd >= CMD_FLT_GAUSS && !cmd_is_adjust(f->cmd))
             last_filter = f;
     } else
         fl_cancel();
@@ -1324,20 +1800,44 @@ static Filter *adj_filter(LONG cmd)
 
 /* Korrekturwerte aus einer Datei: nur echte Korrekturen, Werte in den Reglergrenzen,
  * Kurven mit 2..16 steigenden Punkten (sonst Division durch 0 / Stapelueberlauf) */
+BOOL cmd_is_adjust(LONG cmd)
+{
+    return (cmd >= CMD_ADJ_BRICON && cmd <= CMD_ADJ_CURVES) ||
+           (cmd >= CMD_ADJ2_FIRST && cmd <= CMD_ADJ2_LAST);
+}
+
+/* als Korrekturebene moeglich (Photoshop: nicht Shadows/Highlights, Equalize, Auto) */
+static BOOL adj_layer_ok(LONG cmd)
+{
+    return (cmd >= CMD_ADJ_BRICON && cmd <= CMD_ADJ_CURVES) ||
+           (cmd >= CMD_ADJ_EXPOSURE && cmd <= CMD_ADJ_GRADMAP);
+}
+
+static LONG *adj_val(AdjInfo *a, LONG i)
+{
+    return i < 6 ? &a->v[i] : &a->x[i - 6];
+}
+
 void adjust_sanitize(AdjInfo *a)
 {
-    Filter *f = NULL;
+    Filter *f = adj_layer_ok(a->cmd) ? adj_filter(a->cmd) : NULL;
     LONG i, k, c;
-    for (i = 0; i < 8; i++)
-        if (filters[i].cmd == a->cmd)
-            f = &filters[i];
     if (!f) {
         adjust_defaults(a, CMD_ADJ_BRICON);
         return;
     }
-    for (i = 0; i < f->n && i < 6; i++) {
-        if (a->v[i] < f->sl[i].min) a->v[i] = f->sl[i].min;
-        if (a->v[i] > f->sl[i].max) a->v[i] = f->sl[i].max;
+    for (i = 0; i < f->n && i < ADJ_NV; i++) {
+        LONG *v = adj_val(a, i), mn = f->sl[i].min, mx = f->sl[i].max;
+        if (mn == DLG_CHECK && mx == DLG_CHECK)
+            *v = *v != 0;
+        else if (mn == DLG_COLOR && mx == DLG_COLOR)
+            *v &= 0xFFFFFF;
+        else if (mn == mx && mn < 0)
+            ;
+        else {
+            if (*v < mn) *v = mn;
+            if (*v > mx) *v = mx;
+        }
     }
     for (c = 0; c < 3; c++) {
         LONG *l = a->lv[c];
@@ -1365,6 +1865,21 @@ void adjust_sanitize(AdjInfo *a)
     }
 }
 
+/* neue Korrektur mit Fenster statt Reglern im Properties-Panel */
+BOOL adjust_has_dialog(LONG cmd)
+{
+    Filter *f = cmd >= CMD_ADJ2_FIRST ? adj_filter(cmd) : NULL;
+    LONG i;
+    if (!f)
+        return FALSE;
+    if (f->n > 6)
+        return TRUE;
+    for (i = 0; i < f->n; i++)
+        if (f->sl[i].min == f->sl[i].max && f->sl[i].min < 0)
+            return TRUE;
+    return FALSE;
+}
+
 const char *adjust_name(LONG cmd)
 {
     Filter *f = adj_filter(cmd);
@@ -1390,6 +1905,17 @@ void adjust_defaults(AdjInfo *a, LONG cmd)
     memcpy(a->curves, curves, sizeof(a->curves));
     memcpy(curves, save, sizeof(save));
     memset(a->lv, 0, sizeof(a->lv));
+    if (cmd >= CMD_ADJ2_FIRST) {
+        /* neue Korrekturen: Standardwerte aus der Filtertabelle */
+        Filter *f = adj_filter(cmd);
+        LONG i;
+        for (i = 0; f && i < ADJ_NV; i++)
+            *adj_val(a, i) = f->val[i];
+        if (cmd == CMD_ADJ_GRADMAP) {
+            a->v[0] = (LONG)(fg_color & 0xFFFFFF);
+            a->v[1] = (LONG)(bg_color & 0xFFFFFF);
+        }
+    }
 }
 
 /* Korrektur auf n Pixel (ARGB straight) anwenden; Tabellen-Korrekturen werden
@@ -1403,6 +1929,16 @@ void adjust_apply(const AdjInfo *a, ULONG *p, LONG n)
     LONG i;
     if (!f)
         return;
+    if (a->cmd >= CMD_ADJ2_FIRST) {
+        /* neue Korrekturen: alle Werte am Stueck (v, dann x) */
+        LONG vv[ADJ_NV];
+        if (!adj_layer_ok(a->cmd))
+            return;
+        memcpy(vv, a->v, sizeof(a->v));
+        memcpy(vv + 6, a->x, sizeof(a->x));
+        f->run(p, n, 1, vv, 0, 0);
+        return;
+    }
     if (a->cmd == CMD_ADJ_BRICON || a->cmd == CMD_ADJ_LEVELS || a->cmd == CMD_ADJ_CURVES ||
         a->cmd == CMD_ADJ_POSTER) {
         if (!valid || memcmp(a, &cached, sizeof(cached))) {
@@ -1450,11 +1986,18 @@ void adjust_apply(const AdjInfo *a, ULONG *p, LONG n)
 BOOL adjust_dialog(AdjInfo *a, void (*prev)(void))
 {
     Filter *f = adj_filter(a->cmd);
-    DlgSlider sl[6];
+    DlgSlider sl[ADJ_NV];
     LONG i;
     BOOL ok;
     if (!f)
         return FALSE;
+    if (a->cmd >= CMD_ADJ2_FIRST) {
+        for (i = 0; i < f->n; i++) {
+            sl[i] = f->sl[i];
+            sl[i].val = adj_val(a, i);
+        }
+        return f->n ? dialog_run(f->name, sl, f->n, prev) : TRUE;
+    }
     if (a->cmd == CMD_ADJ_LEVELS) {
         hist_below();
         return levels_dialog(a->v, a->lv, prev);
@@ -1502,7 +2045,7 @@ LONG adjust_sliders(LONG cmd, DlgSlider *out)
 {
     Filter *f = adj_filter(cmd);
     LONG i;
-    if (!f || (f->custom && cmd != CMD_ADJ_LEVELS))
+    if (!f || (f->custom && cmd != CMD_ADJ_LEVELS) || adjust_has_dialog(cmd) || f->n > 6)
         return 0;
     for (i = 0; i < f->n; i++)
         out[i] = f->sl[i];
