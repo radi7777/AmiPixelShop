@@ -215,7 +215,10 @@ typedef struct Doc {
     Layer *qlayer;              /* nur dafuer: unsichtbare Ebene, deren Maske die Auswahl haelt */
     BOOL ruler_on;              /* Messlinie des Lineals (Dokumentpixel) */
     LONG rx0, ry0, rx1, ry1;
+    LONG nsamp;                 /* Farbaufnehmer (Dokumentpixel) */
+    LONG smpx[4], smpy[4];
 } Doc;
+#define MAX_SAMPLERS 4
 
 extern Doc *doc;                /* aktives Dokument */
 
@@ -536,7 +539,7 @@ BOOL move_active(void);
 void move_nudge(LONG dx, LONG dy);
 
 /* ---- Oberflaeche (ui.c) ---- */
-enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP, T_RULER,
+enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP, T_SAMPLER, T_RULER,
        T_BRUSH, T_CLONE, T_HISTBRUSH, T_HEAL, T_ERASER, T_GRADIENT, T_BUCKET, T_BLUR, T_DODGE, T_PEN, T_TEXT, T_TYPEMASK, T_SHAPE, T_HAND, T_ZOOM, T_COUNT };
 
 /* tools.c: Verlauf und Fuellwerkzeug */
@@ -644,6 +647,13 @@ void ruler_up(void);
 void ruler_clear(void);
 BOOL ruler_straighten(void);
 void ruler_info(char *s);
+void sampler_overlay(void);
+void sampler_down(float dx, float dy, LONG sx, LONG sy, BOOL alt);
+void sampler_move(float dx, float dy);
+void sampler_up(void);
+void sampler_clear(void);
+void sampler_info(LONG i, char *s);
+void sampler_refresh(void);
 void sel_color_range(ULONG rgb, LONG fuzz, BOOL invert);
 BOOL sel_grow_similar(BOOL similar, LONG tol);
 void edit_stroke(void);

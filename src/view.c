@@ -265,6 +265,7 @@ static void overlays(LONG x0, LONG y0, LONG x1, LONG y1)
     if (view_pen_overlay)
         view_pen_overlay();
     ruler_overlay();
+    sampler_overlay();
     ai_overlay();
     if (cursor_x >= 0) {
         if (cursor_r >= 3) {
@@ -285,6 +286,7 @@ void view_flush(void)
     if (ix0 >= ix1 || iy0 >= iy1)
         return;
     t = now_us();
+    sampler_refresh();
     display(ix0, iy0, ix1, iy1);
     overlays(ix0, iy0, ix1, iy1);
     if (view_overlay_cb)

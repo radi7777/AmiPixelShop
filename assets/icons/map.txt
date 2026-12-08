@@ -11,6 +11,7 @@ T_WAND lucide-wand-sparkles.svg
 T_SELBRUSH photocraft-selection-brush.svg
 T_CROP lucide-crop.svg
 T_EYEDROP photocraft-pipette.svg
+T_SAMPLER lucide-crosshair.svg
 T_RULER lucide-ruler.svg
 T_BRUSH lucide-brush.svg
 T_CLONE lucide-stamp.svg
