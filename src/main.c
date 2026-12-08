@@ -2517,7 +2517,7 @@ LONG rexx_command(const char *cmd, char *result, LONG rlen)
         /* Breite Hoehe Ebenen aktive-Ebene geaendert Dokumente "Name" */
         snprintf(result, rlen, "%ld %ld %ld %ld %ld %ld \"%s\"", (long)doc->w, (long)doc->h, (long)doc->nlayers,
                  (long)doc->active, (long)(doc->modified != 0), (long)ndocs,
-                 doc->path[0] ? doc->path : doc->name);
+                 doc->path[0] ? doc->path : doc->name[0] ? doc->name : "Untitled");
         return 0;
     }
     if (!strcmp(w, "OPEN")) {
