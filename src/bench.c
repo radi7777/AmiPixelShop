@@ -212,6 +212,35 @@ void bench_run(void)
         sprintf(name, "Blur vertical r=%ld", (long)r);
         report(name, BN * rep, tc, ta, !memcmp(oc, oa, BN * 4));
     }
+    /* gepackte C-Fassungen gegen Assembler */
+    {
+        extern void blur_h_p(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *);
+        extern void blur_v_p(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *);
+        for (k = 0; k < 2; k++) {
+            char name[32];
+            LONG r = radii[k];
+            t = now_us();
+            for (i = 0; i < rep; i++)
+                blur_h_p(src, oc, BW, BH, r, pad);
+            tc = now_us() - t;
+            t = now_us();
+            for (i = 0; i < rep; i++)
+                blur_h_asm(src, oa, BW, BH, r, pad);
+            ta = now_us() - t;
+            sprintf(name, "Blur h packed r=%ld", (long)r);
+            report(name, BN * rep, tc, ta, !memcmp(oc, oa, BN * 4));
+            t = now_us();
+            for (i = 0; i < rep; i++)
+                blur_v_p(src, oc, BW, BH, r, sums);
+            tc = now_us() - t;
+            t = now_us();
+            for (i = 0; i < rep; i++)
+                blur_v_asm(src, oa, BW, BH, r, sums);
+            ta = now_us() - t;
+            sprintf(name, "Blur v packed r=%ld", (long)r);
+            report(name, BN * rep, tc, ta, !memcmp(oc, oa, BN * 4));
+        }
+    }
     /* Farbton/Saettigung: exakte HSL-Rechnung gegen Gitter-Interpolation */
     {
         extern void bench_huesat(ULONG *, ULONG *, LONG, ULONG *, ULONG *, LONG *);

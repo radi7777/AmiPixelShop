@@ -301,6 +301,8 @@ extern void (*blur_h)(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULON
 void blur_v_c(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums);
 void blur_v_asm(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums);
 extern void (*blur_v)(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums);
+void blur_v_p(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums);
+void blur_h_p(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *pad);
 void span_dab(ULONG *px, const ULONG *orig, UBYTE *cov, const UBYTE *mask,
               const UBYTE *sel, LONG n, ULONG color, ULONG flow, ULONG opacity, LONG erase);
 

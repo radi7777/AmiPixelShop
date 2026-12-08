@@ -27,7 +27,7 @@ void (*span_show_mix_map)(ULONG *, const ULONG *, const LONG *, LONG, LONG, LONG
 /* Ebene: gcc ist hier so gut wie Handarbeit (Benchmark), daher C */
 void (*span_layer_over)(ULONG *, const ULONG *, LONG, ULONG) = span_layer_over_nb;
 void (*blur_h)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_h_asm;
-void (*blur_v)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_v_asm;
+void (*blur_v)(const ULONG *, ULONG *, LONG, LONG, LONG, ULONG *) = blur_v_p;   /* gepacktes C schlaegt hier das Assembler */
 
 void pixel_init(void)
 {
@@ -276,6 +276,71 @@ void blur_v_c(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums)
     }
 }
 
+
+/* Gepackte Fassungen: je zwei Kanaele in einem Wort (A|G und R|B zu je 16 Bit).
+ * Eine Fenstersumme ist hoechstens (2r+1)*255 < 65536 fuer r <= 127; die
+ * 32-Bit-Rechnung ist dann je Haelfte exakt. Ergebnis bitgenau wie oben. */
+#define BOX_OUT(ag, rb, inv) \
+    ((((((ag) >> 16) * (inv) + 32768) >> 16) << 24) | (((((rb) >> 16) * (inv) + 32768) >> 16) << 16) | \
+     (((((ag) & 0xFFFF) * (inv) + 32768) >> 16) << 8) | ((((rb) & 0xFFFF) * (inv) + 32768) >> 16))
+
+void blur_h_p(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *pad)
+{
+    ULONG inv = 65536 / (2 * r + 1);
+    LONG x, y, i;
+    if (r > 127) {
+        blur_h_c(src, dst, w, h, r, pad);
+        return;
+    }
+    for (y = 0; y < h; y++) {
+        const ULONG *po = pad, *pi = pad + 2 * r + 1;
+        ULONG *d = dst + y * w;
+        ULONG ag = 0, rb = 0;
+        pad_row(src + y * w, pad, w, r);
+        for (i = 0; i <= 2 * r; i++) {
+            ULONG v = pad[i];
+            ag += (v >> 8) & 0xFF00FF;
+            rb += v & 0xFF00FF;
+        }
+        for (x = 0; x < w; x++) {
+            ULONG vo = *po++, vi = *pi++;
+            d[x] = BOX_OUT(ag, rb, inv);
+            ag += ((vi >> 8) & 0xFF00FF) - ((vo >> 8) & 0xFF00FF);
+            rb += (vi & 0xFF00FF) - (vo & 0xFF00FF);
+        }
+    }
+}
+
+void blur_v_p(const ULONG *src, ULONG *dst, LONG w, LONG h, LONG r, ULONG *sums)
+{
+    ULONG inv = 65536 / (2 * r + 1);
+    LONG x, y, i;
+    ULONG *sag = sums, *srb = sums + w;
+    if (r > 127) {
+        blur_v_c(src, dst, w, h, r, sums);
+        return;
+    }
+    memset(sums, 0, 2 * w * sizeof(ULONG));
+    for (i = -r; i <= r; i++) {
+        const ULONG *s = src + (i < 0 ? 0 : i >= h ? h - 1 : i) * w;
+        for (x = 0; x < w; x++) {
+            ULONG v = s[x];
+            sag[x] += (v >> 8) & 0xFF00FF;
+            srb[x] += v & 0xFF00FF;
+        }
+    }
+    for (y = 0; y < h; y++) {
+        ULONG *d = dst + y * w;
+        const ULONG *so = src + (y - r < 0 ? 0 : y - r) * w;
+        const ULONG *si = src + (y + r + 1 >= h ? h - 1 : y + r + 1) * w;
+        for (x = 0; x < w; x++) {
+            ULONG vo = so[x], vi = si[x], ag = sag[x], rb = srb[x];
+            d[x] = BOX_OUT(ag, rb, inv);
+            sag[x] = ag + ((vi >> 8) & 0xFF00FF) - ((vo >> 8) & 0xFF00FF);
+            srb[x] = rb + (vi & 0xFF00FF) - (vo & 0xFF00FF);
+        }
+    }
+}
 
 /* ---- Fuellmethoden ----
  * Hintergrund d premultiplied, Quelle s straight. Je Methode eine eigene
