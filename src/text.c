@@ -34,6 +34,10 @@ static UBYTE *font_data;
 static stbtt_fontinfo finfo;
 
 static BOOL tx_on;
+static BOOL tx_mask;            /* Type Mask: beim Uebernehmen Auswahl statt Ebene */
+static LONG tx_mask_mode;
+BOOL text_mask_req;
+LONG text_mask_mode;
 static BOOL tx_editing;         /* vorhandene Textebene wird bearbeitet */
 static BOOL tx_saved;           /* alte Kacheln liegen schon im Undo */
 static LONG tx_bx0, tx_by0, tx_bx1, tx_by1;    /* Umriss des gerenderten Textes */
@@ -598,6 +602,11 @@ BOOL text_begin(LONG x, LONG y)
     tx_on = TRUE;
     tx_editing = FALSE;
     tx_saved = FALSE;
+    tx_mask = text_mask_req;
+    tx_mask_mode = text_mask_mode;
+    text_mask_req = FALSE;
+    if (tx_mask)
+        strcpy(tx_layer->name, "Type Mask");
     cv_x0 = cv_x1 = 0;
     view_text_overlay = text_overlay;
     render();
@@ -766,6 +775,29 @@ void text_commit(void)
         text_cancel();
         return;
     }
+    if (tx_mask) {
+        /* Type Mask: Deckung des Textes wird Auswahl, die Ebene entfaellt */
+        LONG x0 = tx_bx0 < 0 ? 0 : tx_bx0, y0 = tx_by0 < 0 ? 0 : tx_by0;
+        LONG x1 = tx_bx1 > doc->w ? doc->w : tx_bx1, y1 = tx_by1 > doc->h ? doc->h : tx_by1, x, y;
+        UBYTE *m = AllocVec(doc->w * doc->h, MEMF_ANY | MEMF_CLEAR);
+        if (m) {
+            for (y = y0; y < y1; y++)
+                for (x = x0; x < x1; x++)
+                    m[y * doc->w + x] = layer_get(tx_layer, x, y) >> 24;
+        }
+        drop_layer();
+        if (tx_undo)
+            undo_commit(tx_undo);   /* Ebenen wie vorher: Eintrag verfaellt */
+        end_session();
+        tx_mask = FALSE;
+        if (m) {
+            sel_combine(m, x0, y0, x1 > x0 ? x1 : x0, y1 > y0 ? y1 : y0, tx_mask_mode);
+            FreeVec(m);
+        } else
+            status_message("Not enough memory");
+        view_ants_rebuild();
+        return;
+    }
     if (!tx_layer->text)
         tx_layer->text = AllocVec(sizeof(TextInfo), MEMF_ANY | MEMF_CLEAR);
     if (tx_layer->text) {
@@ -805,6 +837,7 @@ void text_cancel(void)
 {
     if (!tx_on)
         return;
+    tx_mask = FALSE;
     if (tx_editing) {
         /* Original-Kacheln zuruecklegen, Eintrag verwerfen */
         LONG k;

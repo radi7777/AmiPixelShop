@@ -358,6 +358,12 @@ static void combine_mask(const UBYTE *m, LONG bx0, LONG by0, LONG bx1, LONG by1,
     sel_update_bounds();
 }
 
+/* Maske in voller Bildbreite (w*h) mit der Auswahl verknuepfen */
+void sel_combine(const UBYTE *m, LONG bx0, LONG by0, LONG bx1, LONG by1, LONG mode)
+{
+    combine_mask(m, bx0, by0, bx1, by1, mode);
+}
+
 static Tile **wm_arr;
 
 static ULONG arr_get(LONG x, LONG y)

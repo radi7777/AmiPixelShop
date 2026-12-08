@@ -473,6 +473,8 @@ void sel_smooth(LONG radius);
 extern LONG text_size, text_font;
 BOOL text_active(void);
 BOOL text_begin(LONG x, LONG y);
+extern BOOL text_mask_req;      /* naechster Text wird Auswahl (Type Mask) */
+extern LONG text_mask_mode;     /* SEL_* */
 BOOL text_begin_edit(Layer *l);
 BOOL text_begin_box(LONG x, LONG y, LONG w, LONG h);
 void text_box_preview(LONG x0, LONG y0, LONG x1, LONG y1);
@@ -524,7 +526,7 @@ void move_nudge(LONG dx, LONG dy);
 
 /* ---- Oberflaeche (ui.c) ---- */
 enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP,
-       T_BRUSH, T_CLONE, T_HISTBRUSH, T_HEAL, T_ERASER, T_GRADIENT, T_BUCKET, T_BLUR, T_DODGE, T_PEN, T_TEXT, T_SHAPE, T_HAND, T_ZOOM, T_COUNT };
+       T_BRUSH, T_CLONE, T_HISTBRUSH, T_HEAL, T_ERASER, T_GRADIENT, T_BUCKET, T_BLUR, T_DODGE, T_PEN, T_TEXT, T_TYPEMASK, T_SHAPE, T_HAND, T_ZOOM, T_COUNT };
 
 /* tools.c: Verlauf und Fuellwerkzeug */
 enum { GRAD_LINEAR, GRAD_RADIAL };
@@ -621,6 +623,7 @@ void sel_color_range(ULONG rgb, LONG fuzz, BOOL invert);
 BOOL sel_grow_similar(BOOL similar, LONG tol);
 void edit_stroke(void);
 void sel_quick_begin(LONG mode);
+void sel_combine(const UBYTE *m, LONG bx0, LONG by0, LONG bx1, LONG by1, LONG mode);
 void sel_brush_dab(float cx, float cy, LONG size, LONG hard);
 void sel_quick_dab(float cx, float cy, LONG size);
 UBYTE *wand_mask(Tile **arr, LONG sx, LONG sy, LONG tol, BOOL contiguous, BOOL antialias, LONG *bb);

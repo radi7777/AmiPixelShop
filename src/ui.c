@@ -28,7 +28,7 @@ static const char *tool_names[T_COUNT] = {
     "Lasso Tool (L)", "Polygonal Lasso (L)", "Magnetic Lasso (L)", "Quick Selection Tool (W)", "Magic Wand (W)",
     "Selection Brush (W)", "Crop Tool (C)", "Eyedropper (I)",
     "Brush Tool (B)", "Clone Stamp Tool (S)", "History Brush Tool (Y)", "Spot Healing Brush Tool (J)", "Eraser Tool (E)", "Gradient Tool (G)",
-    "Paint Bucket Tool (G)", "Blur Tool (R)", "Dodge Tool (O)", "Pen Tool (P)", "Horizontal Type Tool (T)", "Shape Tool (U)", "Hand Tool (H)", "Zoom Tool (Z)"
+    "Paint Bucket Tool (G)", "Blur Tool (R)", "Dodge Tool (O)", "Pen Tool (P)", "Horizontal Type Tool (T)", "Horizontal Type Mask Tool (T)", "Shape Tool (U)", "Hand Tool (H)", "Zoom Tool (Z)"
 };
 
 static const char *menu_items[] = {
@@ -1007,6 +1007,7 @@ void ui_draw_options(void)
         chk_w[1] = x - chk_x[1];
         break;
     case T_TEXT:
+    case T_TYPEMASK:
         font_bx = x;
         fill(x, y + 6, 210, OPT_H - 12, COL_FIELD);
         frame(x, y + 6, 210, OPT_H - 12, COL_LINE);
@@ -1110,6 +1111,7 @@ static LONG tool_group(LONG t)
     case T_LASSO: case T_POLY: case T_MAGNETIC: return T_LASSO;
     case T_QUICKSEL: case T_WAND: case T_SELBRUSH: return T_QUICKSEL;
     case T_GRADIENT: case T_BUCKET: return T_GRADIENT;
+    case T_TEXT: case T_TYPEMASK: return T_TEXT;
     }
     return t;
 }
@@ -1207,6 +1209,7 @@ static const char *tool_desc[T_COUNT] = {
     "Lightens (Dodge) or darkens (Burn) areas with a brush",
     "Draws paths: click for corners, drag for curves",
     "Adds editable text (click to edit existing text)",
+    "Creates a selection in the shape of text",
     "Draws rectangles, ellipses and lines on a new layer",
     "Scrolls the view (or hold Space)",
     "Zooms in (Alt+click: zoom out)",
@@ -3403,7 +3406,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
                 }
             return TRUE;
         }
-        if (tool == T_TEXT) {
+        if (tool == T_TEXT || tool == T_TYPEMASK) {
             if (x >= font_bx && x < font_bx + 210)
                 choose_font();
             else if (x >= al_bx && x < al_bx + 3 * 28)

@@ -436,7 +436,7 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         return;
 
     /* Maskierungsmodus: Werkzeuge, die Ebenen anlegen oder verschieben, gehen nicht */
-    if (doc->qmask && (t == T_MOVE || t == T_CROP || t == T_TEXT || t == T_SHAPE)) {
+    if (doc->qmask && (t == T_MOVE || t == T_CROP || t == T_TEXT || t == T_TYPEMASK || t == T_SHAPE)) {
         status_message("Not available in Quick Mask mode - press Q to leave it");
         return;
     }
@@ -678,12 +678,15 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
             mv_dx = mv_dy = 0;
         }
         break;
-    case T_TEXT: {
+    case T_TEXT:
+    case T_TYPEMASK: {
         Layer *tl;
-        if (text_active())
+        if (text_active()) {
             text_commit();
+            selection_changed();
+        }
         /* Klick auf eine Textebene bearbeitet sie, sonst neuer Text */
-        if ((tl = text_layer_at((LONG)floorf(dx), (LONG)floorf(dy)))) {
+        if (t == T_TEXT && (tl = text_layer_at((LONG)floorf(dx), (LONG)floorf(dy)))) {
             text_begin_edit(tl);
             after_edit();
             ui_draw_options();
@@ -691,6 +694,8 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
         } else {
             /* Klick: Punkttext, Ziehen: Absatztext (entschieden beim Loslassen) */
             texting = TRUE;
+            text_mask_req = t == T_TYPEMASK;
+            text_mask_mode = mode_from_qual(qual);
             tb_x0 = dx;
             tb_y0 = dy;
         }
@@ -1227,7 +1232,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
         break;
     case 'w': if (tool != T_WAND && tool != T_QUICKSEL && tool != T_SELBRUSH) ui_set_tool(T_QUICKSEL); break;
     case 'W': ui_set_tool(tool == T_QUICKSEL ? T_WAND : tool == T_WAND ? T_SELBRUSH : T_QUICKSEL); break;
-    case 't': ui_set_tool(T_TEXT); break;
+    case 't': if (tool != T_TEXT && tool != T_TYPEMASK) ui_set_tool(T_TEXT); break;
+    case 'T': ui_set_tool(tool == T_TEXT ? T_TYPEMASK : T_TEXT); break;
     case 'b': ui_set_tool(T_BRUSH); break;
     case 'e': ui_set_tool(T_ERASER); break;
     case 's': ui_set_tool(T_CLONE); break;
