@@ -28,6 +28,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <math.h>
 #include "apx.h"
 #include "version.h"
@@ -2426,9 +2427,252 @@ void main_request_quit(void)
     quit = TRUE;
 }
 
+/* ---- ARexx-Befehle (Port in arexx.c) ----
+ * RC 0 = ok, 5 = nicht moeglich (z.B. ausgegraut, Maus zieht gerade), 10 = Fehler,
+ * 20 = unbekannter Befehl. Ergebnis-String nur bei RC 0. */
+
+static const char *rx_arg(const char *s, char *out, LONG n)
+{
+    LONG k = 0;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (*s == '"' || *s == '\'') {
+        char q = *s++;
+        while (*s && *s != q && k < n - 1)
+            out[k++] = *s++;
+        if (*s == q)
+            s++;
+    } else
+        while (*s && *s != ' ' && *s != '\t' && k < n - 1)
+            out[k++] = *s++;
+    out[k] = 0;
+    return s;
+}
+
+/* Rest der Zeile ohne Anfuehrungszeichen */
+static void rx_rest(const char *s, char *out, LONG n)
+{
+    LONG k;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    strncpy(out, s, n - 1);
+    out[n - 1] = 0;
+    k = strlen(out);
+    while (k > 0 && (out[k - 1] == ' ' || out[k - 1] == '\n'))
+        out[--k] = 0;
+    if (k >= 2 && (out[0] == '"' || out[0] == '\'') && out[k - 1] == out[0]) {
+        memmove(out, out + 1, k - 2);
+        out[k - 2] = 0;
+    }
+}
+
+static BOOL rx_hex(const char *s, ULONG *c)
+{
+    char *e;
+    ULONG v;
+    if (*s == '#') s++;
+    if (s[0] == '$') s++;
+    v = strtoul(s, &e, 16);
+    if (e == s || *e)
+        return FALSE;
+    *c = v & 0xFFFFFF;
+    return TRUE;
+}
+
+/* Befehle, die einen Dialog oeffnen koennen, laufen erst nach der Antwort an
+ * ARexx (sonst wartet das Skript, solange der Dialog offen ist) */
+static LONG rx_deferred = CMD_NONE;
+
+void rexx_run_deferred(void)
+{
+    LONG c = rx_deferred;
+    rx_deferred = CMD_NONE;
+    if (c > CMD_NONE)
+        do_command(c);
+}
+
+LONG rexx_command(const char *cmd, char *result, LONG rlen)
+{
+    char w[32], a[256], b[256];
+    const char *p;
+    LONG i;
+    if (!cmd)
+        return 20;
+    p = rx_arg(cmd, w, sizeof(w));
+    for (i = 0; w[i]; i++)
+        w[i] = toupper((UBYTE)w[i]);
+    if (painting || moving || tf_dragging || lq_dragging || grad_drag || shaping || patching ||
+        marquee_drag || lasso_drag || quicksel || cropping || texting)
+        return 5;
+    if (!strcmp(w, "VERSION")) {
+        sprintf(result, "AmiPixelShop %s", APS_VER_STR);
+        return 0;
+    }
+    if (!strcmp(w, "HELP")) {
+        strncpy(result, "VERSION INFO OPEN SAVE NEW CLOSE QUIT MENU UNDO REDO SELECT SELECTALL DESELECT "
+                "FGCOLOR BGCOLOR DOCUMENT TOFRONT TOBACK", rlen - 1);
+        return 0;
+    }
+    if (!strcmp(w, "INFO")) {
+        /* Breite Hoehe Ebenen aktive-Ebene geaendert Dokumente "Name" */
+        snprintf(result, rlen, "%ld %ld %ld %ld %ld %ld \"%s\"", (long)doc->w, (long)doc->h, (long)doc->nlayers,
+                 (long)doc->active, (long)(doc->modified != 0), (long)ndocs,
+                 doc->path[0] ? doc->path : doc->name);
+        return 0;
+    }
+    if (!strcmp(w, "OPEN")) {
+        char err[80];
+        Doc *d;
+        rx_rest(p, a, sizeof(a));
+        if (!a[0])
+            return 10;
+        busy(TRUE);
+        d = file_load(a, err);
+        busy(FALSE);
+        if (!d) {
+            status_message("ARexx OPEN: cannot open the file");
+            return 10;
+        }
+        switch_doc(d);
+        return 0;
+    }
+    if (!strcmp(w, "SAVE")) {
+        char err[80];
+        BOOL ok;
+        rx_rest(p, a, sizeof(a));
+        if (!a[0]) {
+            if (!doc->path[0])
+                return 10;
+            strcpy(a, doc->path);
+        }
+        busy(TRUE);
+        ok = file_save(doc, a, err);
+        busy(FALSE);
+        if (!ok) {
+            status_message("ARexx SAVE: cannot save");
+            return 10;
+        }
+        if (is_aps(a) || !doc_is_layered()) {
+            strncpy(doc->path, a, sizeof(doc->path) - 1);
+            doc->modified = FALSE;
+            ui_draw_tab();
+        }
+        return 0;
+    }
+    if (!strcmp(w, "NEW")) {
+        /* NEW Breite Hoehe [TRANSPARENT] */
+        LONG nw, nh, k;
+        Doc *d;
+        p = rx_arg(p, a, sizeof(a));
+        p = rx_arg(p, b, sizeof(b));
+        nw = atol(a);
+        nh = atol(b);
+        rx_arg(p, a, sizeof(a));
+        if (nw < 1 || nh < 1 || nw > 16384 || nh > 16384)
+            return 10;
+        if (!(d = doc_new(nw, nh, DOC_EMPTY)))
+            return 10;
+        if (!strcasecmp(a, "TRANSPARENT"))
+            strcpy(d->layers[0]->name, "Layer 1");
+        else
+            for (i = 0; i < d->tw * d->th; i++) {
+                Tile *t = tile_new();
+                if (!t)
+                    break;
+                for (k = 0; k < TILE_PIX; k++)
+                    t->px[k] = 0xFFFFFFFF;
+                tile_update_flag(d, t, i % d->tw, i / d->tw);
+                d->layers[0]->tiles[i] = t;
+            }
+        switch_doc(d);
+        return 0;
+    }
+    if (!strcmp(w, "CLOSE") || !strcmp(w, "QUIT")) {
+        rx_arg(p, a, sizeof(a));
+        if (!strcasecmp(a, "FORCE")) {
+            if (w[0] == 'C')
+                doc->modified = FALSE;
+            else
+                for (i = 0; i < ndocs; i++)
+                    docs[i]->modified = FALSE;
+        }
+        rx_deferred = w[0] == 'C' ? CMD_CLOSE : CMD_QUIT;
+        return 0;
+    }
+    if (!strcmp(w, "DOCUMENT")) {
+        /* DOCUMENT n: Tab n (0 = erster) aktivieren */
+        rx_arg(p, a, sizeof(a));
+        i = atol(a);
+        if (i < 0 || i >= ndocs)
+            return 10;
+        switch_doc(docs[i]);
+        return 0;
+    }
+    if (!strcmp(w, "MENU")) {
+        BOOL en;
+        LONG c;
+        rx_rest(p, a, sizeof(a));
+        c = ui_find_menu(a, &en);
+        if (c <= CMD_NONE)
+            return 10;
+        if (!en)
+            return 5;
+        rx_deferred = c;
+        return 0;
+    }
+    if (!strcmp(w, "UNDO") || !strcmp(w, "REDO")) {
+        do_command(w[0] == 'U' ? CMD_UNDO : CMD_REDO);
+        return 0;
+    }
+    if (!strcmp(w, "SELECTALL") || !strcmp(w, "DESELECT")) {
+        do_command(w[0] == 'S' ? CMD_SEL_ALL : CMD_SEL_NONE);
+        return 0;
+    }
+    if (!strcmp(w, "SELECT")) {
+        /* SELECT x y Breite Hoehe [ADD|SUBTRACT|INTERSECT] */
+        LONG v[4], mode = SEL_NEW;
+        for (i = 0; i < 4; i++) {
+            p = rx_arg(p, a, sizeof(a));
+            if (!a[0])
+                return 10;
+            v[i] = atol(a);
+        }
+        rx_arg(p, a, sizeof(a));
+        if (!strncasecmp(a, "ADD", 3)) mode = SEL_ADD;
+        else if (!strncasecmp(a, "SUB", 3)) mode = SEL_SUB;
+        else if (!strncasecmp(a, "INT", 3)) mode = SEL_ISECT;
+        if (v[2] < 1 || v[3] < 1)
+            return 10;
+        sel_rect((float)v[0], (float)v[1], (float)(v[0] + v[2]), (float)(v[1] + v[3]), mode);
+        selection_changed();
+        return 0;
+    }
+    if (!strcmp(w, "FGCOLOR") || !strcmp(w, "BGCOLOR")) {
+        ULONG *c = w[0] == 'F' ? &fg_color : &bg_color;
+        rx_arg(p, a, sizeof(a));
+        if (!a[0]) {
+            sprintf(result, "%06lX", (unsigned long)*c);
+            return 0;
+        }
+        if (!rx_hex(a, c))
+            return 10;
+        ui_draw_toolbar();
+        return 0;
+    }
+    if (!strcmp(w, "TOFRONT") || !strcmp(w, "TOBACK")) {
+        if (w[2] == 'F')
+            ScreenToFront(scr);
+        else
+            ScreenToBack(scr);
+        return 0;
+    }
+    return 20;
+}
+
 static void cleanup(void)
 {
     LONG i;
+    arexx_cleanup();
     ai_shutdown();
     upd_shutdown();
     for (i = 0; i < ndocs; i++) {
@@ -2900,10 +3144,11 @@ static int app_main(int argc, char **argv)
 
     if (upd_auto && !quit)
         upd_check(FALSE);
+    arexx_init();
 
     while (!quit) {
         ULONG winsig = 1UL << win->UserPort->mp_SigBit;
-        ULONG sigs = Wait(winsig | ai_sigmask() | upd_sigmask() | SIGBREAKF_CTRL_C);
+        ULONG sigs = Wait(winsig | ai_sigmask() | upd_sigmask() | arexx_sigmask() | SIGBREAKF_CTRL_C);
         struct IntuiMessage *im;
 
         if (sigs & SIGBREAKF_CTRL_C)
@@ -2912,6 +3157,8 @@ static int app_main(int argc, char **argv)
             ai_poll();
         if (sigs & upd_sigmask())
             upd_poll();
+        if (sigs & arexx_sigmask())
+            arexx_poll();
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class, secs = im->Seconds, mics = im->Micros;
             UWORD code = im->Code, qual = im->Qualifier;

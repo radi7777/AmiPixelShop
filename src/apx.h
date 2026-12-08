@@ -827,6 +827,15 @@ const char *filter_last_name(void);
 void main_tool_changed(void);
 void main_activate_doc(Doc *d);
 void do_command(LONG cmd);
+LONG ui_find_menu(const char *path, BOOL *enabled);
+/* arexx.c */
+BOOL arexx_init(void);
+const char *arexx_name(void);
+ULONG arexx_sigmask(void);
+void arexx_poll(void);
+void arexx_cleanup(void);
+LONG rexx_command(const char *cmd, char *result, LONG rlen);   /* main.c */
+void rexx_run_deferred(void);
 void status_message(const char *msg);
 LONG request(const char *body, const char *gadgets);
 

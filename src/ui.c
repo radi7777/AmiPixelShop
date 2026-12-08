@@ -2898,6 +2898,54 @@ static BOOL item_enabled(const MenuItem *it)
     return it->sub ? TRUE : cmd_enabled(it->cmd);
 }
 
+/* ---- Menuebefehl per Name (ARexx MENU): "Gaussian Blur" oder "Filter/Blur/Gaussian Blur" ---- */
+
+static BOOL label_eq(const char *a, const char *b, LONG blen)
+{
+    LONG al = strlen(a);
+    while (al > 0 && a[al - 1] == '.') al--;            /* "..." ignorieren */
+    while (blen > 0 && b[blen - 1] == '.') blen--;
+    while (blen > 0 && b[blen - 1] == ' ') blen--;
+    while (*b == ' ' && blen > 0) { b++; blen--; }
+    return al == blen && !strncasecmp(a, b, al);
+}
+
+static LONG find_in(const MenuItem *m, const char *path, BOOL anywhere, BOOL *en)
+{
+    const char *sl = strchr(path, '/');
+    LONG seg = sl ? sl - path : (LONG)strlen(path), c;
+    for (; m->cmd != -1; m++) {
+        if (!m->label)
+            continue;
+        if (label_eq(m->label, path, seg)) {
+            if (!sl && !m->sub) {
+                *en = cmd_enabled(m->cmd);
+                return m->cmd;
+            }
+            if (sl && m->sub && (c = find_in(m->sub, sl + 1, FALSE, en)) > CMD_NONE)
+                return c;
+        }
+        if (anywhere && m->sub && (c = find_in(m->sub, path, TRUE, en)) > CMD_NONE)
+            return c;
+    }
+    return CMD_NONE;
+}
+
+LONG ui_find_menu(const char *path, BOOL *enabled)
+{
+    const char *sl = strchr(path, '/');
+    LONG i, c;
+    *enabled = FALSE;
+    for (i = 0; i < NMENUS; i++) {
+        if (sl) {
+            if (label_eq(menu_items[i], path, sl - path) && (c = find_in(menus[i], sl + 1, FALSE, enabled)) > CMD_NONE)
+                return c;
+        } else if ((c = find_in(menus[i], path, TRUE, enabled)) > CMD_NONE)
+            return c;
+    }
+    return CMD_NONE;
+}
+
 static LONG item_h(const MenuItem *it)
 {
     return it->label ? 22 : 9;
