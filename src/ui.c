@@ -60,10 +60,11 @@ static const MenuItem m_transform[] = {
     { "Rotate 90° Counter Clockwise", "", CMD_ROT90CCW }, END };
 static const MenuItem m_edit[] = {
     { "Undo", "Ctrl+Z", CMD_UNDO }, { "Redo", "Shift+Ctrl+Z", CMD_REDO },
-    { "Toggle Last State", "Alt+Ctrl+Z", CMD_TOGGLE_LAST }, SEP,
+    { "Toggle Last State", "Alt+Ctrl+Z", CMD_TOGGLE_LAST }, SEP, { "Fade...", "", CMD_FADE }, SEP,
     { "Cut", "Ctrl+X", CMD_CUT }, { "Copy", "Ctrl+C", CMD_COPY },
     { "Copy Merged", "Shift+Ctrl+C", CMD_COPY_MERGED },
-    { "Paste", "Ctrl+V", CMD_PASTE }, { "Clear", "Del", CMD_ERASE }, SEP,
+    { "Paste", "Ctrl+V", CMD_PASTE }, { "Paste in Place", "", CMD_PASTE_IN_PLACE },
+    { "Paste Into", "", CMD_PASTE_INTO }, { "Clear", "Del", CMD_ERASE }, SEP,
     { "Fill...", "Shift+F5", CMD_EDIT_FILL }, { "Stroke...", "", CMD_EDIT_STROKE }, SUB("Quick Fill", m_fill), SEP,
     { "Generative Fill...", "", CMD_GEN_FILL }, { "Generative Remove", "", CMD_GEN_REMOVE },
     { "AI Settings...", "", CMD_AI_SETTINGS }, { "AI API Key...", "", CMD_AI_KEY }, SEP,
@@ -81,6 +82,7 @@ static const MenuItem m_adjust[] = {
     { "Invert", "Ctrl+I", CMD_ADJ_INVERT },
     { "Threshold...", "", CMD_ADJ_THRESH }, { "Posterize...", "", CMD_ADJ_POSTER },
     { "Gradient Map...", "", CMD_ADJ_GRADMAP }, SEP,
+    { "Selective Color...", "", CMD_ADJ_SELCOLOR }, SEP,
     { "Shadows/Highlights...", "", CMD_ADJ_SHADOWHI }, { "Equalize", "", CMD_ADJ_EQUALIZE }, END };
 static const MenuItem m_irot[] = {
     { "180°", "", CMD_IROT180 }, { "90° Clockwise", "", CMD_IROT90CW },
@@ -115,7 +117,8 @@ static const MenuItem m_nadj[] = {
     { "Color Balance...", "", CMD_NADJ_COLORBAL }, { "Black & White...", "", CMD_NADJ_BW },
     { "Photo Filter...", "", CMD_NADJ_PHOTOFLT }, { "Channel Mixer...", "", CMD_NADJ_CHMIX }, SEP,
     { "Invert", "", CMD_NADJ_INVERT }, { "Threshold", "", CMD_NADJ_THRESH },
-    { "Posterize", "", CMD_NADJ_POSTER }, { "Gradient Map...", "", CMD_NADJ_GRADMAP }, END };
+    { "Posterize", "", CMD_NADJ_POSTER }, { "Gradient Map...", "", CMD_NADJ_GRADMAP },
+    { "Selective Color...", "", CMD_NADJ_SELCOLOR }, END };
 static const MenuItem m_arrange[] = {
     { "Bring to Front", "Shift+Ctrl+]", CMD_LAYER_TOP }, { "Bring Forward", "Ctrl+]", CMD_LAYER_UP },
     { "Send Backward", "Ctrl+[", CMD_LAYER_DOWN }, { "Send to Back", "Shift+Ctrl+[", CMD_LAYER_BOTTOM }, END };
@@ -142,27 +145,39 @@ static const MenuItem m_select[] = {
     { "Inverse", "Shift+Ctrl+I", CMD_SEL_INVERT }, SEP,
     { "All Layers", "Alt+Ctrl+A", CMD_ALL_LAYERS }, { "Deselect Layers", "", CMD_DESEL_LAYERS }, SEP,
     { "Color Range...", "", CMD_COLOR_RANGE }, { "Subject", "", CMD_SEL_SUBJECT }, SEP,
-    SUB("Modify", m_modify), { "Grow", "", CMD_SEL_GROW_SIM }, { "Similar", "", CMD_SEL_SIMILAR }, END };
+    SUB("Modify", m_modify), { "Grow", "", CMD_SEL_GROW_SIM }, { "Similar", "", CMD_SEL_SIMILAR }, SEP,
+    { "Load Selection...", "", CMD_SEL_LOAD }, { "Save Selection", "", CMD_SEL_SAVE },
+    { "Delete Saved Selections", "", CMD_SEL_SAVED_CLEAR }, END };
 static const MenuItem m_fblur[] = {
+    { "Average", "", CMD_FLT_AVERAGE }, { "Blur", "", CMD_FLT_BLUR }, { "Blur More", "", CMD_FLT_BLURMORE },
     { "Box Blur...", "", CMD_FLT_BOX }, { "Gaussian Blur...", "", CMD_FLT_GAUSS },
-    { "Motion Blur...", "", CMD_FLT_MOTION }, END };
+    { "Motion Blur...", "", CMD_FLT_MOTION }, { "Radial Blur...", "", CMD_FLT_RADIAL }, END };
+static const MenuItem m_fdist[] = {
+    { "Pinch...", "", CMD_FLT_PINCH }, { "Polar Coordinates...", "", CMD_FLT_POLAR },
+    { "Ripple...", "", CMD_FLT_RIPPLE }, { "Spherize...", "", CMD_FLT_SPHERIZE },
+    { "Twirl...", "", CMD_FLT_TWIRL }, { "Wave...", "", CMD_FLT_WAVE }, END };
+static const MenuItem m_frender[] = {
+    { "Clouds", "", CMD_FLT_CLOUDS }, { "Difference Clouds", "", CMD_FLT_DIFFCLOUDS }, END };
 static const MenuItem m_fsharp[] = {
     { "Sharpen", "", CMD_FLT_SHARPEN }, { "Sharpen More", "", CMD_FLT_SHARPEN_MORE },
     { "Unsharp Mask...", "", CMD_FLT_UNSHARP }, END };
 static const MenuItem m_fnoise[] = {
-    { "Add Noise...", "", CMD_FLT_NOISE }, { "Median...", "", CMD_FLT_MEDIAN }, END };
-static const MenuItem m_fpix[] = { { "Mosaic...", "", CMD_FLT_MOSAIC }, END };
+    { "Add Noise...", "", CMD_FLT_NOISE }, { "Despeckle", "", CMD_FLT_DESPECKLE },
+    { "Dust & Scratches...", "", CMD_FLT_DUST }, { "Median...", "", CMD_FLT_MEDIAN }, END };
+static const MenuItem m_fpix[] = { { "Crystallize...", "", CMD_FLT_CRYSTAL }, { "Mosaic...", "", CMD_FLT_MOSAIC }, END };
 static const MenuItem m_fstyl[] = {
-    { "Emboss...", "", CMD_FLT_EMBOSS }, { "Find Edges", "", CMD_FLT_EDGES }, END };
-static const MenuItem m_fother[] = { { "High Pass...", "", CMD_FLT_HIGHPASS }, END };
+    { "Diffuse", "", CMD_FLT_DIFFUSE }, { "Emboss...", "", CMD_FLT_EMBOSS }, { "Find Edges", "", CMD_FLT_EDGES },
+    { "Oil Paint...", "", CMD_FLT_OILPAINT }, { "Solarize", "", CMD_FLT_SOLARIZE }, { "Wind...", "", CMD_FLT_WIND }, END };
+static const MenuItem m_fother[] = { { "High Pass...", "", CMD_FLT_HIGHPASS }, { "Maximum...", "", CMD_FLT_MAXIMUM },
+    { "Minimum...", "", CMD_FLT_MINIMUM }, { "Offset...", "", CMD_FLT_OFFSET }, END };
 static const MenuItem m_famiga[] = { { "Reduce Colors...", "", CMD_FLT_QUANT }, SEP,
     { "Load Palette...", "", CMD_PAL_LOAD }, { "Save Palette...", "", CMD_PAL_SAVE },
     { "Use Current Palette as Fixed", "", CMD_PAL_FIX }, END };
 static const MenuItem m_filter[] = {
     { "Last Filter", "Ctrl+F", CMD_FLT_LAST }, SEP,
     { "Liquify...", "Shift+Ctrl+X", CMD_FLT_LIQUIFY }, SEP,
-    SUB("Blur", m_fblur), SUB("Noise", m_fnoise), SUB("Pixelate", m_fpix),
-    SUB("Sharpen", m_fsharp), SUB("Stylize", m_fstyl), SUB("Other", m_fother), SEP,
+    SUB("Blur", m_fblur), SUB("Distort", m_fdist), SUB("Noise", m_fnoise), SUB("Pixelate", m_fpix),
+    SUB("Render", m_frender), SUB("Sharpen", m_fsharp), SUB("Stylize", m_fstyl), SUB("Other", m_fother), SEP,
     SUB("Amiga", m_famiga), END };
 static const MenuItem m_view[] = {
     { "Zoom In", "Ctrl++", CMD_ZOOM_IN }, { "Zoom Out", "Ctrl+-", CMD_ZOOM_OUT }, SEP,
@@ -2797,6 +2812,12 @@ static BOOL cmd_enabled(LONG c)
         return fx_can_paste() && l->kind == LK_PIXEL;
     case CMD_FLT_LAST:
         return filter_last_name() != NULL;
+    case CMD_FADE:
+        return fade_possible();
+    case CMD_PASTE_INTO: case CMD_SEL_SAVE:
+        return doc->hassel;
+    case CMD_SEL_LOAD: case CMD_SEL_SAVED_CLEAR:
+        return doc->nasel > 0;
     case CMD_NEXT_DOC: case CMD_CLOSE_ALL:
         return ndocs > 1;
     }

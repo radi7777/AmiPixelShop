@@ -227,8 +227,12 @@ void filter_test(const char *in, const char *outdir)
         CMD_FLT_MOTION, CMD_FLT_BOX, CMD_FLT_MEDIAN, CMD_FLT_SHARPEN, CMD_FLT_SHARPEN_MORE,
         CMD_FLT_HIGHPASS, CMD_FLT_EDGES,
         CMD_ADJ_EXPOSURE, CMD_ADJ_VIBRANCE, CMD_ADJ_COLORBAL, CMD_ADJ_BW, CMD_ADJ_PHOTOFLT,
-        CMD_ADJ_CHMIX, CMD_ADJ_GRADMAP, CMD_ADJ_SHADOWHI, CMD_ADJ_EQUALIZE,
-        CMD_AUTO_TONE, CMD_AUTO_CONTRAST, CMD_AUTO_COLOR };
+        CMD_ADJ_CHMIX, CMD_ADJ_GRADMAP, CMD_ADJ_SHADOWHI, CMD_ADJ_EQUALIZE, CMD_ADJ_SELCOLOR,
+        CMD_AUTO_TONE, CMD_AUTO_CONTRAST, CMD_AUTO_COLOR,
+        CMD_FLT_TWIRL, CMD_FLT_PINCH, CMD_FLT_SPHERIZE, CMD_FLT_RIPPLE, CMD_FLT_WAVE, CMD_FLT_POLAR,
+        CMD_FLT_CLOUDS, CMD_FLT_DIFFCLOUDS, CMD_FLT_OILPAINT, CMD_FLT_WIND, CMD_FLT_SOLARIZE, CMD_FLT_DIFFUSE,
+        CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
+        CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL };
     LONG i, s;
     char path[256], err[80], line[120];
     for (i = 0; i < (LONG)(sizeof(cmds) / sizeof(cmds[0])); i++)
@@ -359,6 +363,12 @@ void layer_test(const char *outdir)
     doc->guide[0] = 10;  doc->gvert[0] = 1;
     doc->guide[1] = -5;  doc->gvert[1] = 0;
     doc->guide[2] = 999; doc->gvert[2] = 0;
+    /* zwei gespeicherte Auswahlen (Chunk ASEL) */
+    sel_rect(5, 7, 60, 40, SEL_NEW);
+    sel_save();
+    sel_ellipse(100, 20, 200, 150, SEL_NEW);
+    sel_save();
+    sel_none();
     if (!file_save(doc, path, err)) Printf("save aps: %s\n", (ULONG)err);
     Printf("%ld layers saved\n", doc->nlayers);
     undo_clear();
@@ -378,6 +388,16 @@ void layer_test(const char *outdir)
     }
     PutStr(doc->nguides == 3 && doc->guide[0] == 10 && doc->gvert[0] == 1 && doc->guide[1] == -5 &&
            doc->gvert[1] == 0 && doc->guide[2] == 999 && doc->gvert[2] == 0 ? "GUID ok\n" : "GUID FAIL\n");
+    {
+        BOOL ok = doc->nasel == 2 && doc->asel[0] && doc->asel[1];
+        if (ok) {
+            sel_load(1, SEL_NEW, FALSE);
+            ok = doc->hassel && doc->selx0 == 100 && doc->sely0 == 20 && doc->selx1 == 200 && doc->sely1 == 150 &&
+                 doc->asel[0][10 * doc->w + 20] == 255 && doc->asel[0][50 * doc->w + 20] == 0;
+            sel_none();
+        }
+        PutStr(ok ? "ASEL ok\n" : "ASEL FAIL\n");
+    }
     doc_mark_all_dirty();
     doc_process_dirty();
     sprintf(path, "%s/after.png", outdir);

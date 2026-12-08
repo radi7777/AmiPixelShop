@@ -9,6 +9,7 @@
 #include <proto/exec.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <math.h>
 #include "apx.h"
 
@@ -888,4 +889,69 @@ BOOL sel_grow_similar(BOOL similar, LONG tol)
     FreeVec(t);
     sel_update_bounds();
     return TRUE;
+}
+
+/* ---- Gespeicherte Auswahlen (Photoshop: Alpha-Kanaele) ---- */
+
+BOOL sel_save(void)
+{
+    UBYTE *b;
+    char msg[48];
+    if (!doc->hassel) {
+        status_message("No selection to save");
+        return FALSE;
+    }
+    if (doc->nasel >= MAX_ASEL) {
+        status_message("All 8 places for saved selections are used");
+        return FALSE;
+    }
+    if (!(b = AllocVec(doc->w * doc->h, MEMF_ANY))) {
+        status_message("Not enough memory");
+        return FALSE;
+    }
+    CopyMem(doc->sel, b, doc->w * doc->h);
+    doc->asel[doc->nasel++] = b;
+    doc->modified = TRUE;
+    sprintf(msg, "Selection saved as Alpha %ld", (long)doc->nasel);
+    status_message(msg);
+    return TRUE;
+}
+
+/* mode: SEL_NEW/ADD/SUB/ISECT */
+BOOL sel_load(LONG k, LONG mode, BOOL invert)
+{
+    LONG i, n = doc->w * doc->h;
+    const UBYTE *a;
+    UBYTE *s = doc->sel;
+    if (k < 0 || k >= doc->nasel || !(a = doc->asel[k]))
+        return FALSE;
+    if (!doc->hassel && (mode == SEL_SUB || mode == SEL_ISECT))
+        return TRUE;            /* von nichts abziehen / mit nichts schneiden: bleibt leer */
+    if (!doc->hassel)
+        memset(s, 0, n);
+    for (i = 0; i < n; i++) {
+        LONG v = invert ? 255 - a[i] : a[i], o = s[i];
+        switch (mode) {
+        case SEL_ADD:   o = o > v ? o : v; break;
+        case SEL_SUB:   o = o * (255 - v) / 255; break;
+        case SEL_ISECT: o = o < v ? o : v; break;
+        default:        o = v;
+        }
+        s[i] = (UBYTE)o;
+    }
+    sel_update_bounds();
+    return TRUE;
+}
+
+void sel_saved_clear(void)
+{
+    LONG i;
+    for (i = 0; i < doc->nasel; i++)
+        if (doc->asel[i]) {
+            FreeVec(doc->asel[i]);
+            doc->asel[i] = NULL;
+        }
+    if (doc->nasel)
+        doc->modified = TRUE;
+    doc->nasel = 0;
 }

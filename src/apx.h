@@ -23,6 +23,7 @@ typedef struct Tile {
 } Tile;
 
 #define MAX_LAYERS 64
+#define MAX_ASEL 8              /* gespeicherte Auswahlen je Dokument */
 
 /* Fuellmethoden (Reihenfolge wie im Photoshop-Menue) */
 enum {
@@ -68,7 +69,7 @@ typedef struct Ovf {
 typedef struct { LONG n; LONG x[CURVE_MAXPTS], y[CURVE_MAXPTS]; } Curve;
 
 /* Korrekturebene: welche Korrektur (CMD_ADJ_*) mit welchen Werten */
-#define ADJ_NX 18               /* Zusatzwerte: Werte 6.. eines Reglersatzes */
+#define ADJ_NX 40               /* Zusatzwerte: Werte 6.. eines Reglersatzes */
 #define ADJ_NV (6 + ADJ_NX)
 typedef struct AdjInfo {
     LONG cmd;
@@ -180,6 +181,8 @@ typedef struct Doc {
     UBYTE *lastsel;             /* letzte Auswahl fuer Reselect oder NULL */
     BOOL hassel;
     LONG selx0, sely0, selx1, sely1;    /* Begrenzung der Auswahl */
+    UBYTE *asel[MAX_ASEL];      /* gespeicherte Auswahlen (Select > Save Selection), w*h; .aps "ASEL" */
+    LONG nasel;
     BOOL edit_mask;             /* Malen/Filter wirken auf die Maske der aktiven Ebene */
     LONG layer_counter, group_counter;         /* fuer "Ebene N" */
     char path[256];             /* leer = noch nie gespeichert */
@@ -274,6 +277,7 @@ void span_copy_map(ULONG *d, const ULONG *row, const LONG *xmap, LONG n);
 void span_layer_first(ULONG *d, const ULONG *s, LONG n, ULONG op);
 /* Ebene mit Fuellmethode ueber premultiplied Hintergrund legen */
 void span_blend(ULONG *d, const ULONG *s, LONG n, ULONG op, LONG mode);
+void span_unpremul(const ULONG *s, ULONG *d, LONG n);  /* premultiplied -> straight (doc.c) */
 
 /* Je Kern eine C-Referenz (_c) und eine Assembler-Fassung (_asm, pixel_asm.s);
  * aufgerufen wird ueber den Zeiger, Standard ist Assembler. */
@@ -450,6 +454,9 @@ void sel_all(void);
 void sel_none(void);
 void sel_invert(void);
 void sel_update_bounds(void);
+BOOL sel_save(void);                /* Auswahl als "Alpha n" ablegen */
+BOOL sel_load(LONG k, LONG mode, BOOL invert);
+void sel_saved_clear(void);
 void sel_wand(LONG x, LONG y, LONG tol, BOOL contiguous, BOOL antialias, LONG mode);
 void sel_feather(LONG radius);
 void sel_grow(LONG radius);
@@ -708,6 +715,8 @@ Doc *doc_from_argb_pub(LONG w, LONG h, const ULONG *src);
 /* ---- Zwischenablage (clip.c) ---- */
 BOOL clip_copy(BOOL merged, BOOL cut);
 BOOL clip_paste(void);
+enum { PASTE_NORMAL, PASTE_IN_PLACE, PASTE_INTO };
+BOOL clip_paste_how(LONG how);
 Doc *clip_new_doc(void);
 void clip_free(void);
 
@@ -751,11 +760,21 @@ enum {
     CMD_NADJ_EXPOSURE, CMD_NADJ_VIBRANCE, CMD_NADJ_COLORBAL, CMD_NADJ_BW, CMD_NADJ_PHOTOFLT,
     CMD_NADJ_CHMIX, CMD_NADJ_GRADMAP, CMD_NADJ_SELCOLOR,
     CMD_FX_COPY, CMD_FX_PASTE, CMD_FX_HIDE_ALL,
+    CMD_FADE, CMD_PASTE_IN_PLACE, CMD_PASTE_INTO,
+    CMD_SEL_SAVE, CMD_SEL_LOAD, CMD_SEL_SAVED_CLEAR,
+    CMD_FLT_TWIRL, CMD_FLT_PINCH, CMD_FLT_SPHERIZE, CMD_FLT_RIPPLE, CMD_FLT_WAVE, CMD_FLT_POLAR,
+    CMD_FLT_CLOUDS, CMD_FLT_DIFFCLOUDS, CMD_FLT_OILPAINT, CMD_FLT_WIND, CMD_FLT_SOLARIZE, CMD_FLT_DIFFUSE,
+    CMD_FLT_MINIMUM, CMD_FLT_MAXIMUM, CMD_FLT_OFFSET, CMD_FLT_DESPECKLE, CMD_FLT_DUST, CMD_FLT_AVERAGE,
+    CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
 #define CMD_ADJ2_LAST  CMD_AUTO_COLOR
-BOOL cmd_is_adjust(LONG cmd);       /* Korrektur (kein Filter): nicht "Last Filter" */
+#define CMD_FLT2_FIRST CMD_FLT_TWIRL       /* Filterpaket ab 0.8 */
+#define CMD_FLT2_LAST  CMD_FLT_CRYSTAL
+BOOL cmd_is_adjust(LONG cmd);
+void edit_fade(void);              /* Edit > Fade */
+BOOL fade_possible(void);       /* Korrektur (kein Filter): nicht "Last Filter" */
 
 /* ---- Lineale und Hilfslinien (guides.c) ---- */
 #define RULER_SZ 16

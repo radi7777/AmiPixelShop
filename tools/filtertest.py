@@ -18,7 +18,7 @@ pre = sys.argv[3] if len(sys.argv) > 3 else ""
 w, h, orig = f.png_read(src)
 sx1, sy1 = w * 2 // 5 + 3, h // 2 + 5
 bad = 0
-for i in range(40):
+for i in range(100):
     pa, ps = f"{out}/{pre}f{i:02d}_all.png", f"{out}/{pre}f{i:02d}_sel.png"
     if not os.path.exists(pa):
         break

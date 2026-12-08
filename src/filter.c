@@ -1477,6 +1477,60 @@ static void run_shadowhi(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG 
     FreeVec(t);
 }
 
+
+/* --- Selective Color: je Farbbereich (Rot, Gelb, Gruen, Cyan, Blau, Magenta,
+ * Weiss, Neutral, Schwarz) Cyan/Magenta/Gelb/Schwarz in %. Werte: je Bereich
+ * 5 (Titel + C M Y K) ab Index 0, Index 45 = Methode (0 relativ, 1 absolut).
+ * Gewichte wie bei Photoshop: Primaerfarben max-mid, Sekundaerfarben mid-min. --- */
+static void run_selcolor(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h, k, c, d[9][4];
+    BOOL abs_m = v[45] != 0, any = FALSE;
+    /* Aenderung der "Tinte" je Bereich und Kanal (in % * 100): ((-1 - a) * k - a) */
+    for (k = 0; k < 9; k++) {
+        LONG K = v[k * 5 + 4];
+        for (c = 0; c < 3; c++) {
+            LONG a = v[k * 5 + 1 + c];
+            d[k][c] = (-100 - a) * K / 100 - a;     /* -200..200 */
+            any |= d[k][c] != 0;
+        }
+    }
+    if (!any)
+        return;
+    for (i = 0; i < n; i++) {
+        ULONG px = p[i];
+        LONG ch[3], wt[9], mx, mn, md, o[3], t;
+        ch[0] = (px >> 16) & 0xFF; ch[1] = (px >> 8) & 0xFF; ch[2] = px & 0xFF;
+        mx = ch[0] > ch[1] ? (ch[0] > ch[2] ? ch[0] : ch[2]) : (ch[1] > ch[2] ? ch[1] : ch[2]);
+        mn = ch[0] < ch[1] ? (ch[0] < ch[2] ? ch[0] : ch[2]) : (ch[1] < ch[2] ? ch[1] : ch[2]);
+        md = ch[0] + ch[1] + ch[2] - mx - mn;
+        memset(wt, 0, sizeof(wt));
+        /* Primaerfarben: Kanal ist das Maximum */
+        if (ch[0] == mx) wt[0] = mx - md;
+        else if (ch[1] == mx) wt[2] = mx - md;
+        else wt[4] = mx - md;
+        /* Sekundaerfarben: der fehlende Kanal ist das Minimum */
+        if (ch[2] == mn) wt[1] = md - mn;          /* Gelb (R+G) */
+        else if (ch[0] == mn) wt[3] = md - mn;     /* Cyan (G+B) */
+        else wt[5] = md - mn;                      /* Magenta (R+B) */
+        wt[6] = mn > 128 ? (mn - 128) * 2 : 0;
+        t = (mx > 128 ? mx - 128 : 128 - mx) + (mn > 128 ? mn - 128 : 128 - mn);
+        wt[7] = t < 255 ? 255 - t : 0;
+        wt[8] = mx < 128 ? (128 - mx) * 2 : 0;
+        if (wt[6] > 255) wt[6] = 255;
+        if (wt[8] > 255) wt[8] = 255;
+        for (c = 0; c < 3; c++) {
+            LONG sum = 0, m = abs_m ? 255 : 255 - ch[c];   /* relativ: Anteil der vorhandenen Tinte */
+            for (k = 0; k < 9; k++)
+                if (wt[k] && d[k][c])
+                    sum += d[k][c] * wt[k];                 /* % * 255 */
+            /* sum / (100 * 255) = Aenderung des Kanals (0..1), mal m (0..255) */
+            o[c] = clamp255(ch[c] + sum * m / (100 * 255));
+        }
+        p[i] = (px & 0xFF000000) | ((ULONG)o[0] << 16) | ((ULONG)o[1] << 8) | (ULONG)o[2];
+    }
+}
+
 /* --- Equalize und Auto: Histogramm ueber den Bereich (mit Auswahl nur die
  * ausgewaehlten Pixel), dann Tabellen --- */
 static void hist_area(const ULONG *p, LONG w, LONG h, LONG ox, LONG oy, ULONG hs[4][256])
@@ -1602,6 +1656,619 @@ static void run_auto(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
     run_lut(p, w, h, v, ox, oy);
 }
 
+/* ==== Filterpaket ab 0.8 (Distort, Render, Stylize, Other, Noise, Blur) ==== */
+
+/* bilinear, Koordinaten 16.16, am Rand wiederholt (vormultipliziert) */
+static ULONG samp(const ULONG *s, LONG w, LONG h, LONG fx, LONG fy)
+{
+    LONG x0 = fx >> 16, y0 = fy >> 16, ax = (fx >> 8) & 0xFF, ay = (fy >> 8) & 0xFF, x1, y1, sh;
+    ULONG a, b, c, d, out = 0;
+    if (x0 < 0) { x0 = 0; ax = 0; }
+    if (y0 < 0) { y0 = 0; ay = 0; }
+    if (x0 >= w - 1) { x0 = w - 1; ax = 0; }
+    if (y0 >= h - 1) { y0 = h - 1; ay = 0; }
+    x1 = x0 + (ax ? 1 : 0);
+    y1 = y0 + (ay ? 1 : 0);
+    a = s[y0 * w + x0]; b = s[y0 * w + x1]; c = s[y1 * w + x0]; d = s[y1 * w + x1];
+    if (!ax && !ay)
+        return a;
+    for (sh = 0; sh < 32; sh += 8) {
+        LONG pa = (a >> sh) & 0xFF, pb = (b >> sh) & 0xFF, pc = (c >> sh) & 0xFF, pd = (d >> sh) & 0xFF;
+        LONG t = pa * 256 + (pb - pa) * ax, u = pc * 256 + (pd - pc) * ax;
+        out |= (ULONG)((t * 256 + (u - t) * ay + 32768) >> 16) << sh;
+    }
+    return out;
+}
+
+/* Verzerrung: f liefert fuer jeden Zielpunkt die Quelle (Gleitkomma, Pixel) */
+typedef void (*MapFn)(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy);
+
+static void distort(ULONG *p, LONG w, LONG h, const LONG *v, MapFn fn)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    float cx = w * 0.5f, cy = h * 0.5f, rx = w * 0.5f, ry = h * 0.5f;
+    LONG x, y;
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            float sx, sy;
+            fn(x + 0.5f, y + 0.5f, cx, cy, rx, ry, v, &sx, &sy);
+            p[y * w + x] = samp(src, w, h, (LONG)((sx - 0.5f) * 65536.0f), (LONG)((sy - 0.5f) * 65536.0f));
+        }
+    FreeVec(src);
+}
+
+/* Twirl: Drehung nimmt von der Mitte zum Rand linear ab */
+static void map_twirl(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    float dx = x - cx, dy = y - cy, r = rx < ry ? rx : ry, d = sqrtf(dx * dx + dy * dy);
+    *sx = x;
+    *sy = y;
+    if (d < r) {
+        float a = v[0] * (3.14159265f / 180.0f) * (1.0f - d / r), c = cosf(a), s = sinf(a);
+        *sx = cx + dx * c - dy * s;
+        *sy = cy + dx * s + dy * c;
+    }
+}
+
+static void run_twirl(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_twirl);
+}
+
+/* Pinch (wie GIMP Whirl and Pinch): positiv zieht zur Mitte */
+static void map_pinch(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    float dx = (x - cx) / rx, dy = (y - cy) / ry, d = dx * dx + dy * dy;
+    *sx = x;
+    *sy = y;
+    if (d < 1.0f && d > 0.0f) {
+        float f = powf(sinf(1.5707963f * sqrtf(d)), -v[0] / 100.0f);
+        *sx = cx + dx * f * rx;
+        *sy = cy + dy * f * ry;
+    }
+}
+
+static void run_pinch(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_pinch);
+}
+
+/* Spherize: positiv woelbt nach aussen (Kugel), negativ nach innen */
+static void map_spherize(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    float dx = (x - cx) / rx, dy = (y - cy) / ry, d = sqrtf(dx * dx + dy * dy), a = v[0] / 100.0f, rs;
+    *sx = x;
+    *sy = y;
+    if (d < 1.0f && d > 0.0f) {
+        if (a >= 0)
+            rs = d + (asinf(d) * 0.63661977f - d) * a;
+        else
+            rs = d + (sinf(d * 1.5707963f) - d) * -a;
+        *sx = cx + dx / d * rs * rx;
+        *sy = cy + dy / d * rs * ry;
+    }
+}
+
+static void run_spherize(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_spherize);
+}
+
+/* Wave: v0 Wellenlaenge (px), v1 Amplitude (px), v2 Form (Sinus/Dreieck/Rechteck) */
+static float wave_f(float t, LONG kind)
+{
+    t -= floorf(t);
+    if (kind == 1)
+        return t < 0.5f ? 4.0f * t - 1.0f : 3.0f - 4.0f * t;
+    if (kind == 2)
+        return t < 0.5f ? 1.0f : -1.0f;
+    return sinf(t * 6.2831853f);
+}
+
+static void map_wave(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    float wl = v[0] > 0 ? (float)v[0] : 1.0f;
+    *sx = x + v[1] * wave_f(y / wl, v[2]);
+    *sy = y + v[1] * wave_f(x / wl, v[2]);
+}
+
+static void run_wave(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_wave);
+}
+
+/* Ripple: wie Photoshop Betrag (%) und Groesse klein/mittel/gross */
+static void map_ripple(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    static const float wl[3] = { 8.0f, 18.0f, 40.0f };
+    float a = v[0] / 100.0f * (v[1] == 0 ? 2.0f : v[1] == 1 ? 4.0f : 7.0f), l = wl[v[1] < 0 || v[1] > 2 ? 1 : v[1]];
+    *sx = x + a * sinf(y / l * 6.2831853f);
+    *sy = y + a * sinf(x / l * 6.2831853f);
+}
+
+static void run_ripple(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_ripple);
+}
+
+/* Polar Coordinates: v0 = 0 Rechteckig nach polar, 1 polar nach rechteckig */
+static void map_polar(float x, float y, float cx, float cy, float rx, float ry, const LONG *v, float *sx, float *sy)
+{
+    float w = rx * 2.0f, h = ry * 2.0f;
+    if (v[0] == 0) {
+        /* Ziel ist polar: Winkel (oben, im Uhrzeigersinn) -> x, Abstand -> y */
+        float dx = (x - cx) / rx, dy = (y - cy) / ry, t = atan2f(dx, -dy);
+        if (t < 0)
+            t += 6.2831853f;
+        *sx = t / 6.2831853f * w;
+        *sy = sqrtf(dx * dx + dy * dy) * h;
+    } else {
+        float t = x / w * 6.2831853f, r = y / h;
+        *sx = cx + r * sinf(t) * rx;
+        *sy = cy - r * cosf(t) * ry;
+    }
+}
+
+static void run_polar(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    distort(p, w, h, v, map_polar);
+}
+
+/* ---- Wolken: Wertrauschen in Oktaven, Vorder- -> Hintergrundfarbe,
+ * an Dokumentkoordinaten ausgerichtet (Vorschau und Auswahl nahtlos) ---- */
+static ULONG cl_seed = 1;
+
+static LONG lattice(LONG x, LONG y, LONG o)
+{
+    ULONG hsh = (ULONG)x * 374761393u + (ULONG)y * 668265263u + (ULONG)o * 2246822519u + cl_seed * 3266489917u;
+    hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
+    return (LONG)((hsh ^ (hsh >> 16)) & 0xFF);
+}
+
+static LONG cloud_val(LONG gx, LONG gy, LONG base)
+{
+    LONG o, sum = 0, amp = 128, tot = 0, cell = base;
+    for (o = 0; o < 7 && cell >= 1; o++, cell >>= 1, amp >>= 1) {
+        LONG cx = gx / cell, cy = gy / cell, fx = (gx % cell) * 256 / cell, fy = (gy % cell) * 256 / cell;
+        LONG a = lattice(cx, cy, o), b = lattice(cx + 1, cy, o), c = lattice(cx, cy + 1, o), d = lattice(cx + 1, cy + 1, o);
+        LONG t, u;
+        fx = fx * fx * (768 - 2 * fx) >> 16;        /* smoothstep */
+        fy = fy * fy * (768 - 2 * fy) >> 16;
+        t = a * 256 + (b - a) * fx;
+        u = c * 256 + (d - c) * fx;
+        sum += ((t * 256 + (u - t) * fy) >> 16) * amp;
+        tot += amp;
+    }
+    return tot ? clamp255(sum / tot) : 128;
+}
+
+static void run_clouds(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG x, y, base = (doc->w > doc->h ? doc->w : doc->h) / 3;
+    ULONG c0 = fg_color & 0xFFFFFF, c1 = bg_color & 0xFFFFFF;
+    LONG r0 = (c0 >> 16) & 0xFF, g0 = (c0 >> 8) & 0xFF, b0 = c0 & 0xFF;
+    LONG dr = (LONG)((c1 >> 16) & 0xFF) - r0, dg = (LONG)((c1 >> 8) & 0xFF) - g0, db = (LONG)(c1 & 0xFF) - b0;
+    if (base < 8)
+        base = 8;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG t = cloud_val(ox + x, oy + y, base);
+            ULONG c = ((ULONG)(r0 + dr * t / 255) << 16) | ((ULONG)(g0 + dg * t / 255) << 8) | (ULONG)(b0 + db * t / 255);
+            if (v[0]) {     /* Difference Clouds: mit dem Bild verrechnen, Alpha bleibt */
+                ULONG q = p[y * w + x];
+                LONG k, out = 0;
+                for (k = 0; k < 24; k += 8) {
+                    LONG a = (q >> k) & 0xFF, b = (c >> k) & 0xFF;
+                    out |= (a > b ? a - b : b - a) << k;
+                }
+                p[y * w + x] = (q & 0xFF000000) | (ULONG)out;
+            } else
+                p[y * w + x] = 0xFF000000 | c;
+        }
+}
+
+/* ---- Oil Paint: haeufigste Helligkeitsstufe der Umgebung, deren Mittelfarbe ---- */
+static LONG margin_oil(const LONG *v) { return v[0] + 1; }
+
+static void run_oil(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG r = v[0], lv = v[1] < 2 ? 2 : v[1] > 64 ? 64 : v[1], x, y, i, j;
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    UBYTE *bin = AllocVec(w * h, MEMF_ANY);
+    if (!src || !bin)
+        goto out;
+    CopyMem(p, src, w * h * 4);
+    for (i = 0; i < w * h; i++)
+        bin[i] = (UBYTE)(luma(src[i]) * lv / 256);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            ULONG cnt[64], sa[64], sr[64], sg[64], sb[64];
+            LONG best = 0;
+            memset(cnt, 0, lv * 4);
+            memset(sa, 0, lv * 4); memset(sr, 0, lv * 4); memset(sg, 0, lv * 4); memset(sb, 0, lv * 4);
+            for (j = -r; j <= r; j++) {
+                LONG yy = y + j;
+                if (yy < 0 || yy >= h)
+                    continue;
+                for (i = -r; i <= r; i++) {
+                    LONG xx = x + i, k;
+                    ULONG q;
+                    if (xx < 0 || xx >= w)
+                        continue;
+                    k = bin[yy * w + xx];
+                    q = src[yy * w + xx];
+                    cnt[k]++;
+                    sa[k] += q >> 24; sr[k] += (q >> 16) & 0xFF; sg[k] += (q >> 8) & 0xFF; sb[k] += q & 0xFF;
+                }
+            }
+            for (i = 1; i < lv; i++)
+                if (cnt[i] > cnt[best])
+                    best = i;
+            if (cnt[best])
+                p[y * w + x] = ((sa[best] / cnt[best]) << 24) | ((sr[best] / cnt[best]) << 16) |
+                               ((sg[best] / cnt[best]) << 8) | (sb[best] / cnt[best]);
+        }
+out:
+    if (src) FreeVec(src);
+    if (bin) FreeVec(bin);
+}
+
+/* ---- Wind: helle Pixel ziehen Schlieren gegen die Windrichtung.
+ * v0 Staerke (Laenge), v1 0 = von rechts, 1 = von links ---- */
+static LONG margin_wind(const LONG *v) { return v[0] * 2 + 2; }
+
+static void run_wind(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG x, y, len = v[0] < 1 ? 1 : v[0], dir = v[1] ? 1 : -1;
+    for (y = 0; y < h; y++) {
+        LONG acc[3] = { 0, 0, 0 }, k, x0 = dir > 0 ? 0 : w - 1, decay;
+        rng = 0x9E3779B9u ^ (ULONG)(oy + y) * 2654435761u;
+        /* je Zeile etwas andere Laenge: ungleichmaessige Schlieren */
+        decay = 256 - 256 / (len / 2 + 1 + (LONG)(xorshift() % (ULONG)(len + 1)));
+        for (x = x0; x >= 0 && x < w; x += dir) {
+            ULONG q = p[y * w + x], out = q & 0xFF000000;
+            for (k = 0; k < 3; k++) {
+                LONG c = (q >> (k * 8)) & 0xFF;
+                acc[k] = acc[k] * decay >> 8;
+                if (c > acc[k])
+                    acc[k] = c;
+                out |= (ULONG)acc[k] << (k * 8);
+            }
+            p[y * w + x] = out;
+        }
+    }
+}
+
+/* ---- Solarize: Werte ueber der Mitte werden umgekehrt ---- */
+static void run_solarize(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    LONG i, n = w * h, k;
+    for (i = 0; i < n; i++) {
+        ULONG q = p[i], out = q & 0xFF000000;
+        for (k = 0; k < 24; k += 8) {
+            LONG c = (q >> k) & 0xFF;
+            out |= (ULONG)(c > 127 ? 255 - c : c) << k;
+        }
+        p[i] = out;
+    }
+}
+
+/* ---- Diffuse: jedes Pixel nimmt ein zufaelliges aus der Naehe (Dokumentkoordinaten) ---- */
+static LONG margin_diffuse(const LONG *v) { return 3; }
+
+static void run_diffuse(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG x, y;
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            ULONG hsh = (ULONG)(ox + x) * 374761393u + (ULONG)(oy + y) * 668265263u;
+            LONG sx, sy;
+            hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
+            hsh ^= hsh >> 16;
+            sx = x + (LONG)(hsh % 5) - 2;
+            sy = y + (LONG)((hsh >> 8) % 5) - 2;
+            if (sx < 0) sx = 0;
+            if (sx >= w) sx = w - 1;
+            if (sy < 0) sy = 0;
+            if (sy >= h) sy = h - 1;
+            p[y * w + x] = src[sy * w + sx];
+        }
+    FreeVec(src);
+}
+
+/* ---- Minimum / Maximum je Kanal (Quadrat, getrennt waagrecht/senkrecht) ---- */
+static LONG margin_minmax(const LONG *v) { return v[0] + 1; }
+
+static void minmax(ULONG *p, LONG w, LONG h, LONG r, BOOL mx)
+{
+    ULONG *t = AllocVec(w * h * 4, MEMF_ANY);
+    LONG x, y, k, pass;
+    if (!t)
+        return;
+    for (pass = 0; pass < 2; pass++) {
+        const ULONG *s = pass ? t : p;
+        ULONG *d = pass ? p : t;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++) {
+                ULONG best = s[y * w + x];
+                for (k = -r; k <= r; k++) {
+                    LONG xx = pass ? x : x + k, yy = pass ? y + k : y, sh;
+                    ULONG q, out = 0;
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h)
+                        continue;
+                    q = s[yy * w + xx];
+                    for (sh = 0; sh < 32; sh += 8) {
+                        ULONG a = (best >> sh) & 0xFF, b = (q >> sh) & 0xFF;
+                        out |= (mx ? (a > b ? a : b) : (a < b ? a : b)) << sh;
+                    }
+                    best = out;
+                }
+                d[y * w + x] = best;
+            }
+    }
+    FreeVec(t);
+}
+
+static void run_minimum(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    minmax(p, w, h, v[0], FALSE);
+}
+
+static void run_maximum(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    minmax(p, w, h, v[0], TRUE);
+}
+
+/* ---- Offset: verschieben, v2 = 0 herumwickeln, 1 Rand wiederholen, 2 transparent ---- */
+static void run_offset(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG x, y;
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG sx = x - v[0], sy = y - v[1];
+            ULONG q;
+            if (v[2] == 0) {
+                sx %= w; if (sx < 0) sx += w;
+                sy %= h; if (sy < 0) sy += h;
+                q = src[sy * w + sx];
+            } else if (v[2] == 1) {
+                sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx;
+                sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
+                q = src[sy * w + sx];
+            } else
+                q = sx < 0 || sy < 0 || sx >= w || sy >= h ? 0 : src[sy * w + sx];
+            p[y * w + x] = q;
+        }
+    FreeVec(src);
+}
+
+/* ---- Despeckle: 3x3-Median nur in ruhigen Flaechen (Kanten bleiben) ---- */
+static LONG margin_desp(const LONG *v) { return 2; }
+
+/* Median der 3x3-Umgebung je Kanal: 9 Werte einfuegend sortieren */
+static ULONG median9(const ULONG *s, LONG w, LONG h, LONG x, LONG y)
+{
+    ULONG out = 0, q[9];
+    LONG sh, i, j, n = 0;
+    for (j = -1; j <= 1; j++)
+        for (i = -1; i <= 1; i++) {
+            LONG xx = x + i < 0 ? 0 : x + i >= w ? w - 1 : x + i, yy = y + j < 0 ? 0 : y + j >= h ? h - 1 : y + j;
+            q[n++] = s[yy * w + xx];
+        }
+    for (sh = 0; sh < 32; sh += 8) {
+        UBYTE v[9];
+        for (i = 0; i < 9; i++) {
+            UBYTE c = (UBYTE)(q[i] >> sh);
+            for (j = i; j > 0 && v[j - 1] > c; j--)
+                v[j] = v[j - 1];
+            v[j] = c;
+        }
+        out |= (ULONG)v[4] << sh;
+    }
+    return out;
+}
+
+static void run_despeckle(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    UBYTE *l = AllocVec(w * h, MEMF_ANY);
+    LONG x, y, i, j;
+    if (!src || !l)
+        goto out;
+    CopyMem(p, src, w * h * 4);
+    for (i = 0; i < w * h; i++)
+        l[i] = (UBYTE)luma(src[i]);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG lo = 255, hi = 0;
+            for (j = -1; j <= 1; j++) {
+                const UBYTE *r = l + (y + j < 0 ? 0 : y + j >= h ? h - 1 : y + j) * w;
+                for (i = -1; i <= 1; i++) {
+                    LONG c = r[x + i < 0 ? 0 : x + i >= w ? w - 1 : x + i];
+                    if (c < lo) lo = c;
+                    if (c > hi) hi = c;
+                }
+            }
+            if (hi - lo < 48)       /* keine Kante */
+                p[y * w + x] = median9(src, w, h, x, y);
+        }
+out:
+    if (src) FreeVec(src);
+    if (l) FreeVec(l);
+}
+
+/* ---- Dust & Scratches: Median, aber nur wo das Pixel um mehr als die
+ * Schwelle davon abweicht ---- */
+static LONG margin_dust(const LONG *v) { return v[0] + 1; }
+
+static void run_dust(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG i, t = v[1];
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    run_median(p, w, h, v, ox, oy);         /* v[0] = Radius */
+    for (i = 0; i < w * h; i++) {
+        ULONG a = src[i], m = p[i];
+        LONG d = luma(a) - luma(m);
+        if (d < 0)
+            d = -d;
+        if (d <= t)
+            p[i] = a;
+    }
+    FreeVec(src);
+}
+
+/* ---- Average: Mittelwert der Auswahl (bzw. des Bilds) ---- */
+static void run_average(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    float sa = 0, sr = 0, sg = 0, sb = 0, n = 0;
+    LONG x, y;
+    ULONG avg;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            ULONG q = p[y * w + x];
+            LONG gx = ox + x, gy = oy + y, s = 255;
+            if (doc->hassel && (gx >= doc->w || gy >= doc->h || !(s = doc->sel[gy * doc->w + gx])))
+                continue;
+            sa += (float)(q >> 24) * s; sr += (float)((q >> 16) & 0xFF) * s;
+            sg += (float)((q >> 8) & 0xFF) * s; sb += (float)(q & 0xFF) * s;
+            n += s;
+        }
+    if (n <= 0)
+        return;
+    avg = ((ULONG)(sa / n + 0.5f) << 24) | ((ULONG)(sr / n + 0.5f) << 16) | ((ULONG)(sg / n + 0.5f) << 8) |
+          (ULONG)(sb / n + 0.5f);
+    for (x = 0; x < w * h; x++)
+        p[x] = avg;
+}
+
+/* ---- Blur / Blur More: 3x3 Binomial, einmal bzw. dreimal ---- */
+static LONG margin_blur3(const LONG *v) { return v[0] + 1; }
+
+static void run_blur3(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG x, y, it;
+    if (!src)
+        return;
+    for (it = 0; it < v[0]; it++) {
+        CopyMem(p, src, w * h * 4);
+        for (y = 0; y < h; y++) {
+            const ULONG *u = src + (y > 0 ? y - 1 : 0) * w, *m = src + y * w, *d = src + (y < h - 1 ? y + 1 : y) * w;
+            for (x = 0; x < w; x++) {
+                LONG xl = x > 0 ? x - 1 : 0, xr = x < w - 1 ? x + 1 : x, sh;
+                ULONG out = 0;
+                for (sh = 0; sh < 32; sh += 8) {
+#define C(r, i) (((r)[i] >> sh) & 0xFF)
+                    ULONG s = C(u, xl) + 2 * C(u, x) + C(u, xr) + 2 * C(m, xl) + 4 * C(m, x) + 2 * C(m, xr) +
+                              C(d, xl) + 2 * C(d, x) + C(d, xr);
+#undef C
+                    out |= ((s + 8) >> 4) << sh;
+                }
+                p[y * w + x] = out;
+            }
+        }
+    }
+    FreeVec(src);
+}
+
+/* ---- Radial Blur: v0 Betrag, v1 0 = Kreisen (Spin), 1 = Strahlen (Zoom); Mitte der Auswahl ---- */
+static void run_radial(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG x, y, k, ns = 24, cs[24], sn[24], sc[24];
+    float cx = w * 0.5f, cy = h * 0.5f;
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    for (k = 0; k < ns; k++) {
+        float t = (k - (ns - 1) * 0.5f) / (ns - 1);     /* -0.5..0.5 */
+        float a = t * v[0] * (3.14159265f / 180.0f);    /* Spin: Betrag in Grad gesamt */
+        cs[k] = (LONG)(cosf(a) * 16384.0f);
+        sn[k] = (LONG)(sinf(a) * 16384.0f);
+        sc[k] = (LONG)((1.0f - (t + 0.5f) * v[0] / 200.0f) * 16384.0f);    /* Zoom zur Mitte */
+    }
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG dx = (LONG)((x + 0.5f - cx) * 4.0f), dy = (LONG)((y + 0.5f - cy) * 4.0f);   /* 1/4 px */
+            ULONG sa = 0, sr = 0, sg = 0, sb = 0;
+            for (k = 0; k < ns; k++) {
+                LONG sx, sy;
+                ULONG q;
+                if (v[1]) {
+                    sx = (LONG)(cx * 4.0f) + (dx * sc[k] >> 14);
+                    sy = (LONG)(cy * 4.0f) + (dy * sc[k] >> 14);
+                } else {
+                    sx = (LONG)(cx * 4.0f) + ((dx * cs[k] - dy * sn[k]) >> 14);
+                    sy = (LONG)(cy * 4.0f) + ((dx * sn[k] + dy * cs[k]) >> 14);
+                }
+                sx >>= 2;
+                sy >>= 2;
+                if (sx < 0) sx = 0;
+                if (sx >= w) sx = w - 1;
+                if (sy < 0) sy = 0;
+                if (sy >= h) sy = h - 1;
+                q = src[sy * w + sx];
+                sa += q >> 24; sr += (q >> 16) & 0xFF; sg += (q >> 8) & 0xFF; sb += q & 0xFF;
+            }
+            p[y * w + x] = ((sa / ns) << 24) | ((sr / ns) << 16) | ((sg / ns) << 8) | (sb / ns);
+        }
+    FreeVec(src);
+}
+
+/* ---- Crystallize: Zellen um zufaellig versetzte Gitterpunkte (Dokumentkoordinaten),
+ * jede Zelle in der Farbe ihres Mittelpunkts ---- */
+static LONG margin_crystal(const LONG *v) { return v[0] * 2 + 2; }
+
+static void run_crystal(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG *src = AllocVec(w * h * 4, MEMF_ANY);
+    LONG c = v[0] < 3 ? 3 : v[0], x, y;
+    if (!src)
+        return;
+    CopyMem(p, src, w * h * 4);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG gx = ox + x, gy = oy + y, cx = gx / c, cy = gy / c, i, j, best = 0x7FFFFFFF, bx = gx, by = gy;
+            for (j = -1; j <= 1; j++)
+                for (i = -1; i <= 1; i++) {
+                    LONG qx = cx + i, qy = cy + j, sx, sy, d;
+                    ULONG hsh = (ULONG)qx * 374761393u + (ULONG)qy * 668265263u;
+                    hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
+                    hsh ^= hsh >> 16;
+                    sx = qx * c + (LONG)(hsh % (ULONG)c);
+                    sy = qy * c + (LONG)((hsh >> 12) % (ULONG)c);
+                    d = (sx - gx) * (sx - gx) + (sy - gy) * (sy - gy);
+                    if (d < best) {
+                        best = d;
+                        bx = sx;
+                        by = sy;
+                    }
+                }
+            bx -= ox;
+            by -= oy;
+            if (bx < 0) bx = 0;
+            if (bx >= w) bx = w - 1;
+            if (by < 0) by = 0;
+            if (by >= h) by = h - 1;
+            p[y * w + x] = src[by * w + bx];
+        }
+    FreeVec(src);
+}
+
 static Filter filters[] = {
     { CMD_ADJ_BRICON, "Brightness/Contrast", 2,
       { { "Brightness:", 0, -150, 150, "", 1 }, { "Contrast:", 0, -50, 100, "", 1 } },
@@ -1690,6 +2357,54 @@ static Filter filters[] = {
     { CMD_ADJ_GRADMAP, "Gradient Map", 3,
       { SCO("Shadows:"), SCO("Highlights:"), SCK("Reverse") },
       { 0x000000, 0xFFFFFF, 0 }, FALSE, NULL, run_gradmap, NULL },
+    { CMD_ADJ_SELCOLOR, "Selective Color", 46,
+      { SLB("Reds"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Yellows"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Greens"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Cyans"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Blues"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Magentas"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Whites"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Neutrals"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        SLB("Blacks"),
+        { "Cyan:", 0, -100, 100, "%", 1 },
+        { "Magenta:", 0, -100, 100, "%", 1 },
+        { "Yellow:", 0, -100, 100, "%", 1 },
+        { "Black:", 0, -100, 100, "%", 1 },
+        { "Method:", 0, DLG_CHOICE, DLG_CHOICE, "Relative|Absolute", 1 } },
+      { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, FALSE, NULL, run_selcolor, NULL },
     { CMD_ADJ_SHADOWHI, "Shadows/Highlights", 7,
       { SLB("Shadows"), { "Amount:", 0, 0, 100, "%", 1 }, { "Tone:", 0, 0, 100, "%", 1 },
         SLB("Highlights"), { "Amount:", 0, 0, 100, "%", 1 }, { "Tone:", 0, 0, 100, "%", 1 },
@@ -1699,6 +2414,47 @@ static Filter filters[] = {
     { CMD_AUTO_TONE, "Auto Tone", 0, { { 0 } }, { 0 }, FALSE, NULL, run_auto, NULL },
     { CMD_AUTO_CONTRAST, "Auto Contrast", 0, { { 0 } }, { 1 }, FALSE, NULL, run_auto, NULL },
     { CMD_AUTO_COLOR, "Auto Color", 0, { { 0 } }, { 2 }, FALSE, NULL, run_auto, NULL },
+    /* Filterpaket */
+    { CMD_FLT_TWIRL, "Twirl", 1, { { "Angle:", 0, -999, 999, "°", 1 } }, { 50 }, TRUE, NULL, run_twirl, NULL },
+    { CMD_FLT_PINCH, "Pinch", 1, { { "Amount:", 0, -100, 100, "%", 1 } }, { 50 }, TRUE, NULL, run_pinch, NULL },
+    { CMD_FLT_SPHERIZE, "Spherize", 1, { { "Amount:", 0, -100, 100, "%", 1 } }, { 100 }, TRUE, NULL, run_spherize, NULL },
+    { CMD_FLT_RIPPLE, "Ripple", 2,
+      { { "Amount:", 0, -999, 999, "%", 1 }, { "Size:", 0, DLG_CHOICE, DLG_CHOICE, "Small|Medium|Large", 1 } },
+      { 100, 1 }, TRUE, NULL, run_ripple, NULL },
+    { CMD_FLT_WAVE, "Wave", 3,
+      { { "Wavelength:", 0, 2, 999, "px", 1 }, { "Amplitude:", 0, 1, 999, "px", 1 },
+        { "Type:", 0, DLG_CHOICE, DLG_CHOICE, "Sine|Triangle|Square", 1 } },
+      { 60, 10, 0 }, TRUE, NULL, run_wave, NULL },
+    { CMD_FLT_POLAR, "Polar Coordinates", 1,
+      { { "Mode:", 0, DLG_CHOICE, DLG_CHOICE, "Rectangular to Polar|Polar to Rectangular", 1 } },
+      { 0 }, TRUE, NULL, run_polar, NULL },
+    { CMD_FLT_CLOUDS, "Clouds", 0, { { 0 } }, { 0 }, FALSE, NULL, run_clouds, NULL },
+    { CMD_FLT_DIFFCLOUDS, "Difference Clouds", 0, { { 0 } }, { 1 }, FALSE, NULL, run_clouds, NULL },
+    { CMD_FLT_OILPAINT, "Oil Paint", 2,
+      { { "Radius:", 0, 1, 10, "px", 1 }, { "Levels:", 0, 2, 64, "", 1 } },
+      { 3, 20 }, TRUE, margin_oil, run_oil, NULL },
+    { CMD_FLT_WIND, "Wind", 2,
+      { { "Strength:", 0, 1, 100, "px", 1 }, { "Direction:", 0, DLG_CHOICE, DLG_CHOICE, "From the Right|From the Left", 1 } },
+      { 20, 0 }, FALSE, margin_wind, run_wind, NULL },
+    { CMD_FLT_SOLARIZE, "Solarize", 0, { { 0 } }, { 0 }, FALSE, NULL, run_solarize, NULL },
+    { CMD_FLT_DIFFUSE, "Diffuse", 0, { { 0 } }, { 0 }, FALSE, margin_diffuse, run_diffuse, NULL },
+    { CMD_FLT_MINIMUM, "Minimum", 1, { { "Radius:", 0, 1, 50, "px", 1 } }, { 1 }, TRUE, margin_minmax, run_minimum, NULL },
+    { CMD_FLT_MAXIMUM, "Maximum", 1, { { "Radius:", 0, 1, 50, "px", 1 } }, { 1 }, TRUE, margin_minmax, run_maximum, NULL },
+    { CMD_FLT_OFFSET, "Offset", 3,
+      { { "Horizontal:", 0, -4000, 4000, "px", 1 }, { "Vertical:", 0, -4000, 4000, "px", 1 },
+        { "Undefined Areas:", 0, DLG_CHOICE, DLG_CHOICE, "Wrap Around|Repeat Edge|Transparent", 1 } },
+      { 50, 50, 0 }, FALSE, NULL, run_offset, NULL },
+    { CMD_FLT_DESPECKLE, "Despeckle", 0, { { 0 } }, { 0 }, TRUE, margin_desp, run_despeckle, NULL },
+    { CMD_FLT_DUST, "Dust & Scratches", 2,
+      { { "Radius:", 0, 1, 16, "px", 1 }, { "Threshold:", 0, 0, 255, "", 1 } },
+      { 1, 0 }, TRUE, margin_dust, run_dust, NULL },
+    { CMD_FLT_AVERAGE, "Average", 0, { { 0 } }, { 0 }, TRUE, NULL, run_average, NULL },
+    { CMD_FLT_BLUR, "Blur", 0, { { 0 } }, { 1 }, TRUE, margin_blur3, run_blur3, NULL },
+    { CMD_FLT_BLURMORE, "Blur More", 0, { { 0 } }, { 3 }, TRUE, margin_blur3, run_blur3, NULL },
+    { CMD_FLT_RADIAL, "Radial Blur", 2,
+      { { "Amount:", 0, 1, 100, "", 1 }, { "Method:", 0, DLG_CHOICE, DLG_CHOICE, "Spin|Zoom", 1 } },
+      { 10, 0 }, TRUE, NULL, run_radial, NULL },
+    { CMD_FLT_CRYSTAL, "Crystallize", 1, { { "Cell Size:", 0, 3, 300, "px", 1 } }, { 10 }, FALSE, margin_crystal, run_crystal, NULL },
 #undef SLB
 #undef SCK
 #undef SCO
@@ -1810,7 +2566,7 @@ BOOL cmd_is_adjust(LONG cmd)
 static BOOL adj_layer_ok(LONG cmd)
 {
     return (cmd >= CMD_ADJ_BRICON && cmd <= CMD_ADJ_CURVES) ||
-           (cmd >= CMD_ADJ_EXPOSURE && cmd <= CMD_ADJ_GRADMAP);
+           (cmd >= CMD_ADJ_EXPOSURE && cmd <= CMD_ADJ_SELCOLOR);
 }
 
 static LONG *adj_val(AdjInfo *a, LONG i)
@@ -2050,4 +2806,114 @@ LONG adjust_sliders(LONG cmd, DlgSlider *out)
     for (i = 0; i < f->n; i++)
         out[i] = f->sl[i];
     return f->n;
+}
+
+/* ==== Edit > Fade: das Ergebnis des letzten Schritts (Filter, Korrektur,
+ * Malen, Fuellen) mit dem Zustand davor mischen. Die alten Kacheln stehen im
+ * letzten Undo-Eintrag; Fade aendert diesen Eintrag (ein Rueckgaengig nimmt
+ * beides zurueck). ==== */
+
+static UndoRec *fade_u;
+static Tile **fade_res;         /* Ergebnis des Schritts, je Eintrag */
+static LONG fade_op = 100, fade_mode;
+static const UBYTE fade_modes[8] = { BM_NORMAL, BM_MULTIPLY, BM_SCREEN, BM_OVERLAY, BM_SOFTLIGHT,
+                                     BM_DIFFERENCE, BM_COLOR, BM_LUMINOSITY };
+
+static UndoRec *fade_rec(void)
+{
+    UndoRec *u = doc ? doc->ucur : NULL;
+    LONG i;
+    if (!u || u->next || u->is_path || u->before || u->chain || u->has_ovf || u->on_mask ||
+        u->no_alock || !u->layer || !u->n || !strncmp(u->name, "Fade", 4))
+        return NULL;
+    for (i = 0; i < doc->nlayers; i++)
+        if (doc->layers[i] == u->layer)
+            return u->layer->kind == LK_PIXEL ? u : NULL;
+    return NULL;
+}
+
+BOOL fade_possible(void)
+{
+    return fade_rec() != NULL;
+}
+
+static void fade_apply(void)
+{
+    static ULONG row[TILE_SIZE], zero[TILE_SIZE];
+    LONG k, y;
+    UndoRec *u = fade_u;
+    for (k = 0; k < u->n; k++) {
+        LONG idx = u->idx[k];
+        Tile *o = u->tiles[k], *r = fade_res[k], *t = u->layer->tiles[idx];
+        if (!t) {
+            if (!(t = tile_new()))
+                continue;
+            u->layer->tiles[idx] = t;
+        }
+        for (y = 0; y < TILE_SIZE; y++) {
+            span_layer_first(row, o ? o->px + y * TILE_SIZE : zero, TILE_SIZE, 255);
+            span_blend(row, r ? r->px + y * TILE_SIZE : zero, TILE_SIZE,
+                       (ULONG)(fade_op * 255 + 50) / 100, fade_modes[fade_mode & 7]);
+            span_unpremul(row, t->px + y * TILE_SIZE, TILE_SIZE);
+        }
+        tile_update_flag(doc, t, idx % doc->tw, idx / doc->tw);
+        doc_mark_dirty(idx % doc->tw, idx / doc->tw);
+    }
+}
+
+static void fade_preview(void)
+{
+    fade_apply();
+    doc_process_dirty();
+}
+
+void edit_fade(void)
+{
+    UndoRec *u = fade_rec();
+    LONG k, op0 = fade_op, md0 = fade_mode;
+    char nm[32];
+    DlgSlider ds[] = {
+        { "Opacity:", &fade_op, 0, 100, "%", 1 },
+        { "Mode:", &fade_mode, DLG_CHOICE, DLG_CHOICE,
+          "Normal|Multiply|Screen|Overlay|Soft Light|Difference|Color|Luminosity", 1 },
+    };
+    if (!u) {
+        status_message("Nothing to fade");
+        return;
+    }
+    if (!(fade_res = AllocVec(u->n * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
+        return;
+    for (k = 0; k < u->n; k++) {
+        Tile *t = u->layer->tiles[u->idx[k]];
+        if (t && !(fade_res[k] = tile_clone(t)))
+            goto out;
+    }
+    fade_u = u;
+    fade_op = 100;
+    fade_mode = 0;
+    sprintf(nm, "Fade %.24s", u->name);
+    if (dialog_run(nm, ds, 2, fade_preview)) {
+        fade_apply();
+        strcpy(u->name, nm);
+    } else {
+        /* Ergebnis zurueck */
+        for (k = 0; k < u->n; k++) {
+            LONG idx = u->idx[k];
+            Tile *t = u->layer->tiles[idx];
+            if (t)
+                FreeVec(t);
+            u->layer->tiles[idx] = fade_res[k];
+            fade_res[k] = NULL;
+            doc_mark_dirty(idx % doc->tw, idx / doc->tw);
+        }
+        fade_op = op0;
+        fade_mode = md0;
+    }
+out:
+    for (k = 0; k < u->n; k++)
+        if (fade_res[k])
+            FreeVec(fade_res[k]);
+    FreeVec(fade_res);
+    fade_res = NULL;
+    fade_u = NULL;
 }

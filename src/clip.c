@@ -237,7 +237,9 @@ BOOL clip_copy(BOOL merged, BOOL cut)
 
 /* ---- Einfuegen ---- */
 
-BOOL clip_paste(void)
+/* how: PASTE_NORMAL, PASTE_IN_PLACE (immer an der kopierten Stelle, auch in
+ * einem anderen Bild), PASTE_INTO (mittig in die Auswahl, Auswahl wird Maske) */
+BOOL clip_paste_how(LONG how)
 {
     Layer *l;
     UndoRec *u;
@@ -253,8 +255,18 @@ BOOL clip_paste(void)
         status_message("Too many layers");
         return FALSE;
     }
-    /* gleiche Stelle im selben Bild, sonst mittig */
-    if (clip_src == doc && clip_x + clip_w <= doc->w && clip_y + clip_h <= doc->h) {
+    if (how == PASTE_INTO && !doc->hassel) {
+        status_message("Paste Into needs a selection");
+        return FALSE;
+    }
+    if (how == PASTE_INTO) {
+        px0 = (doc->selx0 + doc->selx1 - clip_w) / 2;
+        py0 = (doc->sely0 + doc->sely1 - clip_h) / 2;
+    } else if (how == PASTE_IN_PLACE) {
+        px0 = clip_x;
+        py0 = clip_y;
+    } else if (clip_src == doc && clip_x + clip_w <= doc->w && clip_y + clip_h <= doc->h) {
+        /* gleiche Stelle im selben Bild, sonst mittig */
         px0 = clip_x;
         py0 = clip_y;
     } else {
@@ -293,7 +305,22 @@ BOOL clip_paste(void)
     doc->active++;
     doc_mark_all_dirty();
     undo_commit(u);
+    if (how == PASTE_INTO) {
+        UndoRec *first = doc->ucur;
+        doc_mask_add(MASK_REVEAL_SEL);
+        if (doc->ucur && doc->ucur != first && l->mask) {
+            doc->ucur->chain = TRUE;            /* mit dem Einfuegen gemeinsam rueckgaengig */
+            strcpy(first->name, "Paste Into");
+            l->mask_unlink = 1;                 /* Bild in der Maske verschiebbar */
+            doc->edit_mask = FALSE;
+        }
+    }
     return TRUE;
+}
+
+BOOL clip_paste(void)
+{
+    return clip_paste_how(PASTE_NORMAL);
 }
 
 Doc *clip_new_doc(void)

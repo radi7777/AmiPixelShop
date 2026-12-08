@@ -1359,6 +1359,7 @@ void do_command(LONG c)
 
     /* gesperrte Ebene: Befehle, die Pixel oder Lage aendern */
     if (((c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || (c >= CMD_ADJ2_FIRST && c <= CMD_ADJ2_LAST) ||
+         (c >= CMD_FLT2_FIRST && c <= CMD_FLT2_LAST) ||
          c == CMD_FILL_FG || c == CMD_FILL_BG ||
          c == CMD_ERASE || c == CMD_CUT || c == CMD_LAYER_VIA_CUT || c == CMD_RASTERIZE ||
          c == CMD_EDIT_FILL || c == CMD_EDIT_STROKE ||
@@ -1704,7 +1705,7 @@ void do_command(LONG c)
         after_edit();
         break; }
     case CMD_NADJ_EXPOSURE: case CMD_NADJ_VIBRANCE: case CMD_NADJ_COLORBAL: case CMD_NADJ_BW:
-    case CMD_NADJ_PHOTOFLT: case CMD_NADJ_CHMIX: case CMD_NADJ_GRADMAP: {
+    case CMD_NADJ_PHOTOFLT: case CMD_NADJ_CHMIX: case CMD_NADJ_GRADMAP: case CMD_NADJ_SELCOLOR: {
         /* neue Korrekturebenen; mit eigenem Fenster gleich den Dialog zeigen */
         LONG a = CMD_ADJ_EXPOSURE + (c - CMD_NADJ_EXPOSURE);
         finish_interaction();
@@ -1827,6 +1828,55 @@ void do_command(LONG c)
             selection_changed();
         }
         busy(FALSE);
+        after_edit();
+        break;
+    case CMD_PASTE_IN_PLACE: case CMD_PASTE_INTO:
+        if (painting || moving)
+            break;
+        busy(TRUE);
+        if (doc->hassel)
+            remember_sel();     /* Reselect holt die Auswahl zurueck */
+        if (clip_paste_how(c == CMD_PASTE_INTO ? PASTE_INTO : PASTE_IN_PLACE) && doc->hassel)
+            sel_none();
+        selection_changed();
+        busy(FALSE);
+        after_edit();
+        break;
+    case CMD_SEL_SAVE:
+        sel_save();
+        break;
+    case CMD_SEL_SAVED_CLEAR:
+        sel_saved_clear();
+        status_message("Saved selections deleted");
+        break;
+    case CMD_SEL_LOAD: {
+        static LONG which, op, inv;
+        static char names[MAX_ASEL * 9];
+        LONG k;
+        DlgSlider ds[] = {
+            { "Channel:", &which, DLG_CHOICE, DLG_CHOICE, names, 1 },
+            { "Invert", &inv, DLG_CHECK, DLG_CHECK, "", 1 },
+            { "Operation:", &op, DLG_CHOICE, DLG_CHOICE, "New|Add|Subtract|Intersect", 1 },
+        };
+        if (!doc->nasel)
+            break;
+        finish_interaction();
+        names[0] = 0;
+        for (k = 0; k < doc->nasel; k++)
+            sprintf(names + strlen(names), "%sAlpha %ld", k ? "|" : "", (long)k + 1);
+        if (which >= doc->nasel)
+            which = doc->nasel - 1;
+        if (!doc->hassel)
+            op = 0;
+        if (dialog_run("Load Selection", ds, 3, NULL)) {
+            remember_sel();
+            sel_load(which, op == 1 ? SEL_ADD : op == 2 ? SEL_SUB : op == 3 ? SEL_ISECT : SEL_NEW, inv != 0);
+            selection_changed();
+        }
+        break; }
+    case CMD_FADE:
+        finish_interaction();
+        edit_fade();
         after_edit();
         break;
     case CMD_NEW_FROM_CLIP: {
@@ -2244,8 +2294,13 @@ void do_command(LONG c)
     case CMD_FLT_MOTION: case CMD_FLT_BOX: case CMD_FLT_MEDIAN: case CMD_FLT_SHARPEN:
     case CMD_FLT_SHARPEN_MORE: case CMD_FLT_HIGHPASS: case CMD_FLT_EDGES: case CMD_FLT_QUANT:
     case CMD_ADJ_EXPOSURE: case CMD_ADJ_VIBRANCE: case CMD_ADJ_COLORBAL: case CMD_ADJ_BW:
-    case CMD_ADJ_PHOTOFLT: case CMD_ADJ_CHMIX: case CMD_ADJ_GRADMAP: case CMD_ADJ_SHADOWHI:
+    case CMD_ADJ_PHOTOFLT: case CMD_ADJ_CHMIX: case CMD_ADJ_GRADMAP: case CMD_ADJ_SHADOWHI: case CMD_ADJ_SELCOLOR:
     case CMD_ADJ_EQUALIZE: case CMD_AUTO_TONE: case CMD_AUTO_CONTRAST: case CMD_AUTO_COLOR:
+    case CMD_FLT_TWIRL: case CMD_FLT_PINCH: case CMD_FLT_SPHERIZE: case CMD_FLT_RIPPLE: case CMD_FLT_WAVE:
+    case CMD_FLT_POLAR: case CMD_FLT_CLOUDS: case CMD_FLT_DIFFCLOUDS: case CMD_FLT_OILPAINT: case CMD_FLT_WIND:
+    case CMD_FLT_SOLARIZE: case CMD_FLT_DIFFUSE: case CMD_FLT_MINIMUM: case CMD_FLT_MAXIMUM: case CMD_FLT_OFFSET:
+    case CMD_FLT_DESPECKLE: case CMD_FLT_DUST: case CMD_FLT_AVERAGE: case CMD_FLT_BLUR: case CMD_FLT_BLURMORE:
+    case CMD_FLT_RADIAL: case CMD_FLT_CRYSTAL:
         if (painting || moving)
             break;
         filter_command(c);

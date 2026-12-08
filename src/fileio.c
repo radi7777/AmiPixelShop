@@ -55,6 +55,7 @@ struct Library *DataTypesBase;
 #define TAG_QPAL 0x5150414C /* "QPAL": Palette der letzten Farbreduktion */
 #define TAG_FPAL 0x4650414C /* "FPAL": vorgegebene Palette (Fixed) */
 #define TAG_ALVL 0x414C564C /* "ALVL": Levels je Kanal einer Korrekturebene: LONG lv[3][5] */
+#define TAG_ASEL 0x4153454C /* "ASEL": gespeicherte Auswahl, w*h Bytes (ab 0.8) */
 #define TAG_AEXT 0x41455854 /* "AEXT": weitere Werte einer Korrekturebene (ab 0.8): LONG x[ADJ_NX] */
 #define TAG_TMAT 0x544D4154 /* "TMAT": Transformation einer Textebene: LONG m[4] (16.16) */
 #define TAG_GUID 0x47554944 /* "GUID": Hilfslinien: n, dann n * (Lage, senkrecht) */
@@ -642,6 +643,16 @@ static Doc *load_aps(const char *path, char *err)
                 }
                 if (i < (LONG)np || (4 + np * 8 < len && Seek(fh, len - 4 - np * 8, OFFSET_CURRENT) < 0))
                     break;
+            } else if (tag == TAG_ASEL && len == (ULONG)(d->w * d->h) && d->nasel < MAX_ASEL) {
+                UBYTE *b = AllocVec(len, MEMF_ANY);
+                if (!b) {
+                    if (Seek(fh, len, OFFSET_CURRENT) < 0)
+                        break;
+                } else if (!rd(fh, b, len)) {
+                    FreeVec(b);
+                    break;
+                } else
+                    d->asel[d->nasel++] = b;
             } else if (Seek(fh, len, OFFSET_CURRENT) < 0)
                 break;              /* unbekannter Block: ueberspringen */
         }
@@ -753,6 +764,9 @@ static BOOL save_aps(Doc *d, const char *path, char *err)
             if (!wr32(fh, d->guide[i]) || !wr32(fh, d->gvert[i]))
                 goto out;
     }
+    for (i = 0; i < d->nasel; i++)      /* gespeicherte Auswahlen */
+        if (d->asel[i] && (!wr32(fh, TAG_ASEL) || !wr32(fh, d->w * d->h) || !wr(fh, d->asel[i], d->w * d->h)))
+            goto out;
     ok = TRUE;
 out:
     if (present)

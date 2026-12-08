@@ -584,6 +584,8 @@ void doc_free(Doc *d)
     if (d->dirty) FreeVec(d->dirty);
     if (d->sel) FreeVec(d->sel);
     if (d->lastsel) FreeVec(d->lastsel);
+    for (i = 0; i < d->nasel; i++)
+        if (d->asel[i]) FreeVec(d->asel[i]);
     if (d->bcache) FreeVec(d->bcache);
     if (d->bstate) FreeVec(d->bstate);
     if (d->wpath) FreeVec(d->wpath);
@@ -2430,4 +2432,9 @@ LONG doc_layer_at(LONG x, LONG y, BOOL group)
         return i;
     }
     return -1;
+}
+
+void span_unpremul(const ULONG *s, ULONG *d, LONG n)
+{
+    unpremul(s, d, n);
 }
