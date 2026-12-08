@@ -15,6 +15,8 @@ import glob, os, sys, zlib
 files = [("AmiPixelShop", "build/AmiPixelShop"), ("Guide.html", "docs/Guide.html"),
          ("LICENSE", "LICENSE"), ("AmiPixelShop.readme", "AmiPixelShop.readme")]
 files += [("images/" + os.path.basename(p), p) for p in sorted(glob.glob("docs/images/*.jpg"))]
+files += [("Icons/" + os.path.basename(p), p) for p in
+          ["assets/icons/ATTRIBUTION.md"] + sorted(glob.glob("assets/icons/LICENSE-*.txt"))]
 
 out = bytearray(b"APSUPD1\n")
 for name, src in files:

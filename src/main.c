@@ -37,7 +37,7 @@
 
 #define APS_VERSION APS_VER_STR
 /* fuer "Version AmiPixelShop" in der Shell */
-static const char verstag[] __attribute__((used)) = "$VER: AmiPixelShop " APS_VERSION " (30.10.2026) Early Beta";
+static const char verstag[] __attribute__((used)) = "$VER: AmiPixelShop " APS_VERSION " (08.12.2026) Early Beta";
 
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;

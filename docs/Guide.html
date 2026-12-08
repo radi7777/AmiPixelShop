@@ -10,7 +10,7 @@
 <table width="100%" cellpadding="8" cellspacing="0" border="0">
 <tr><td bgcolor="#1e1e1e">
 <font size="+3"><b>AmiPixelShop</b></font><br>
-<font color="#9a9a9a">Layer-based image editor for AmigaOS 3.2 &nbsp;-&nbsp; Version 0.7.1 Early Beta &nbsp;-&nbsp; User Guide</font>
+<font color="#9a9a9a">Layer-based image editor for AmigaOS 3.2 &nbsp;-&nbsp; Version 0.8 Early Beta &nbsp;-&nbsp; User Guide</font>
 </td></tr>
 </table>
 
@@ -56,9 +56,10 @@
 <b>Part IV - Amiga</b>
 <ol start="22">
 <li><a href="#amiga">Amiga colors and IFF</a>
+<li><a href="#arexx">ARexx</a>
 </ol>
 <b>Part V - Reference</b>
-<ol start="23">
+<ol start="24">
 <li><a href="#files">File formats</a>
 <li><a href="#keys">Keyboard shortcuts</a>
 <li><a href="#prefs">Settings files</a>
@@ -85,7 +86,9 @@ scratch in C and 68k assembler, modelled on the workflow of today's professional
 <li>Layers, groups, layer masks, clipping masks, adjustment layers and layer styles
 <li>Selection tools including Quick Selection and Color Range, Pen tool with paths
 <li>Editable type with TrueType fonts
-<li>Retouching: Clone Stamp, Spot Healing, Dodge/Burn, Liquify
+<li>Retouching: Clone and Pattern Stamp, Spot Healing, Healing Brush, Patch, Red Eye, Dodge/Burn/Sponge, Liquify
+<li>Ruler with Straighten, Color Sampler, Quick Mask, Transform Selection
+<li>ARexx port for scripts
 <li><b>AI features</b>: Generative Fill, Remove, Extend, Select Subject, Remove Background
 <li>Amiga colors: optimal palettes for OCS/ECS/AGA, EHB and HAM, IFF ILBM import and export
 <li>Opens PSD files with layers
@@ -99,7 +102,7 @@ scratch in C and 68k assembler, modelled on the workflow of today's professional
 <tr><td valign="top" bgcolor="#1e1e1e"><b>CPU</b></td><td><b>PiStorm</b> (Emu68, JIT-emulated 68040 with FPU) - recommended and tested.<br>
 A real 68060 with FPU might work, but will be slow at high resolutions (untested).</td></tr>
 <tr><td valign="top" bgcolor="#1e1e1e"><b>Graphics</b></td><td>RTG (Picasso96 / P96) with a 24 or 32 bit screen mode,
-1024&times;600 up to 1920&times;1080. Without Picasso96 it uses <tt>cybergraphics.library</tt>
+1024&times;600 up to 2560&times;1600. Without Picasso96 it uses <tt>cybergraphics.library</tt>
 (CyberGraphX, MorphOS) - untested there, feedback welcome.</td></tr>
 <tr><td valign="top" bgcolor="#1e1e1e"><b>OS</b></td><td>AmigaOS 3.2 (tested with 3.2.3).</td></tr>
 <tr><td valign="top" bgcolor="#1e1e1e"><b>Memory</b></td><td>At least 128 MB Fast RAM, more for large images.
@@ -199,28 +202,51 @@ You always paint in full color - the colors are reduced at the end.</p>
 <tr bgcolor="#333333"><td colspan="3"><b>Move and select</b></td></tr>
 <tr><td>Move</td><td align="center">V</td><td>Moves the layer, group, several selected layers or only the selected pixels. Arrow keys: 1&nbsp;px, Shift: 10&nbsp;px.
 <b>Auto-Select</b> picks the layer under the mouse (Ctrl+click toggles).</td></tr>
-<tr><td>Rectangular / Elliptical Marquee</td><td align="center">M</td><td>Rectangle or ellipse selection. Shift: add, Alt: subtract, Shift+Alt: intersect.</td></tr>
+<tr><td>Rectangular / Elliptical Marquee</td><td align="center">M</td><td>Rectangle or ellipse selection. Shift: add, Alt: subtract, Shift+Alt: intersect.
+Press Shift <i>while</i> dragging for a square or circle.</td></tr>
+<tr><td>Single Row / Single Column Marquee</td><td></td><td>A click selects one pixel row or column across the whole image.</td></tr>
 <tr><td>Lasso / Polygonal Lasso</td><td align="center">L</td><td>Freehand selection, or straight segments (Return, double-click or a click on the start point closes).</td></tr>
 <tr><td>Magnetic Lasso</td><td align="center">L</td><td>Click once at an edge, then move the mouse roughly along it - the line snaps to the edge and sets anchor points by itself.
 Click to set an anchor where the edge is weak, Backspace removes the last one; Return, double-click or a click on the start point closes.
 <i>Width</i>: how far from the mouse an edge is searched, <i>Contrast</i>: weaker edges are ignored, <i>Frequency</i>: how often anchors are set.</td></tr>
-<tr><td>Quick Selection / Magic Wand</td><td align="center">W</td><td>Paint over an object and the selection snaps to its edges - or select by color with a tolerance.</td></tr>
+<tr><td>Quick Selection / Magic Wand / Selection Brush</td><td align="center">W</td><td>Paint over an object and the selection snaps to its edges - or select by color with a tolerance -
+or paint the selection directly with a brush (Alt paints it away).</td></tr>
 <tr><td>Crop</td><td align="center">C</td><td>Drag the frame or its handles, Return applies. The frame can also extend the canvas.</td></tr>
 <tr><td>Eyedropper</td><td align="center">I</td><td>Picks a color from the image (also Alt+click with the brush).</td></tr>
+<tr><td>Color Sampler</td><td align="center">I</td><td>Click places up to 4 numbered points; the options bar shows their R, G, B values and keeps them up to date
+while you edit. Drag a point to move it, Alt+click deletes it, <i>Clear All</i> removes all.</td></tr>
+<tr><td>Ruler</td><td align="center">I</td><td>Drag a line to measure: the options bar shows start point (X, Y), width, height, angle and length.
+Drag an end to move it, Shift snaps to 45&deg;. <b>Straighten</b> rotates the image so the line becomes level (or upright)
+and crops away the empty corners - draw the line along a horizon or a wall. <i>Clear</i> removes the line.</td></tr>
 <tr bgcolor="#333333"><td colspan="3"><b>Paint and retouch</b></td></tr>
-<tr><td>Brush</td><td align="center">B</td><td>Paints with the foreground color. Size, hardness, opacity, flow. <tt>,</tt> and <tt>.</tt> change the size. Shift+click draws a straight line.</td></tr>
-<tr><td>Clone Stamp</td><td align="center">S</td><td>Alt+click sets the source, then paint to copy.</td></tr>
+<tr><td>Brush</td><td align="center">B</td><td>Paints with the foreground color. Size, hardness, opacity, flow. <tt>,</tt> and <tt>.</tt> change the size. Shift+click draws a straight line.
+Modes in the options bar: <b>Brush</b>, <b>Pencil</b> (hard, unsmoothed edge) and <b>Color Replace</b>.</td></tr>
+<tr><td>&nbsp;&nbsp;Color Replace</td><td></td><td>Recolors only pixels similar to a sample, keeping their brightness: the foreground color is applied
+as <i>Hue</i>, <i>Saturation</i>, <i>Color</i> or <i>Luminosity</i>. <i>Sampling</i>: <i>Continuous</i> (the color under the brush center),
+<i>Once</i> (the color where you started) or <i>Swatch</i> (the background color). <i>Contiguous</i> only reaches pixels connected to the brush center.
+<i>Tolerance</i>: how similar a color must be.</td></tr>
+<tr><td>Clone Stamp</td><td align="center">S</td><td><b>Clone</b>: Alt+click sets the source, then paint to copy.
+<b>Pattern</b>: paints the pattern from <b>Edit &gt; Define Pattern</b> (the visible image inside the selection, at most 1024&times;1024).
+<i>Aligned</i> keeps the pattern continuous across strokes; off, each stroke starts the pattern anew.</td></tr>
 <tr><td>History Brush</td><td align="center">Y</td><td>Paints back an earlier state; choose the source in the History panel (left column).</td></tr>
-<tr><td>Spot Healing Brush</td><td align="center">J</td><td>Paint over a spot: it is replaced with texture from the surroundings.
-With <b>Generative AI</b> checked it removes whole objects - see <a href="#airemove">Remove objects</a>.</td></tr>
-<tr><td>Eraser</td><td align="center">E</td><td>Erases to transparency (in a mask: paints with the background color).</td></tr>
+<tr><td>Healing</td><td align="center">J</td><td>Four modes in the options bar:<br>
+<b>Spot</b>: paint over a spot - it is replaced with texture from the surroundings.
+With <b>Generative AI</b> checked it removes whole objects - see <a href="#airemove">Remove objects</a>.<br>
+<b>Healing</b>: Alt+click sets a source like the Clone Stamp; the copied texture is matched to the colors around the target.<br>
+<b>Patch</b>: select the damaged area first, then drag the selection onto a clean area - the selection is repaired from there.<br>
+<b>Red Eye</b>: click into a red pupil. <i>Pupil Size</i> sets how far the red is followed, <i>Darken Amount</i> how dark the pupil becomes.</td></tr>
+<tr><td>Eraser</td><td align="center">E</td><td>Erases to transparency (in a mask: paints with the background color). Modes:
+<b>Brush</b>, <b>Pencil</b>, <b>Magic</b> (a click erases all similar colors, like the Magic Wand) and <b>Background</b>.</td></tr>
+<tr><td>&nbsp;&nbsp;Background Eraser</td><td></td><td>Erases only colors similar to the sample and keeps the rest - paint along the edge of an object
+with the brush center on the background. <i>Sampling</i>, <i>Contiguous</i> and <i>Tolerance</i> work as for Color Replace;
+<i>Protect Foreground Color</i> never erases the foreground color.</td></tr>
 <tr><td>Gradient / Paint Bucket</td><td align="center">G</td><td>Drag a gradient direction - or fill areas of similar color.</td></tr>
 <tr><td>Blur / Sharpen / Smudge</td><td align="center">R</td><td>Retouching with a brush.</td></tr>
-<tr><td>Dodge / Burn</td><td align="center">O</td><td>Lightens or darkens with a brush.</td></tr>
+<tr><td>Dodge / Burn / Sponge</td><td align="center">O</td><td>Lightens or darkens with a brush - or the Sponge saturates or desaturates.</td></tr>
 <tr bgcolor="#333333"><td colspan="3"><b>Vector and type</b></td></tr>
 <tr><td>Pen</td><td align="center">P</td><td>Draws paths with corner and curve points. See <a href="#pen">Pen tool</a>.</td></tr>
-<tr><td>Horizontal Type</td><td align="center">T</td><td>Editable text. See <a href="#type">Type</a>.</td></tr>
-<tr><td>Shape</td><td align="center">U</td><td>Rectangle, ellipse or line with fill and stroke - each shape on its own layer.</td></tr>
+<tr><td>Horizontal Type / Type Mask</td><td align="center">T</td><td>Editable text. See <a href="#type">Type</a>. The Type Mask tool turns the text into a selection.</td></tr>
+<tr><td>Shape</td><td align="center">U</td><td>Rectangle, rounded rectangle, ellipse, polygon or line with fill and stroke - each shape on its own layer.</td></tr>
 <tr bgcolor="#333333"><td colspan="3"><b>Navigate</b></td></tr>
 <tr><td>Hand</td><td align="center">H</td><td>Scrolls the view (or hold Space).</td></tr>
 <tr><td>Zoom</td><td align="center">Z</td><td>Click zooms in, Alt+click zooms out.</td></tr>
@@ -234,16 +260,24 @@ With <b>Generative AI</b> checked it removes whole objects - see <a href="#airem
 <td valign="top"><img src="images/menu_select.jpg" width="190" height="300" alt="Select menu"></td>
 <td valign="top">
 <ul>
-<li><b>Tools</b>: Marquee, Lasso, Quick Selection and Magic Wand (see <a href="#tools">Tools</a>).
+<li><b>Tools</b>: Marquee (also single row/column), Lasso, Quick Selection, Magic Wand, Selection Brush and Type Mask (see <a href="#tools">Tools</a>).
 <li><b>Select &gt; Subject</b> - the AI finds the main subject (see <a href="#aisubject">chapter 19</a>).
 <li><b>Select &gt; Color Range...</b> - selects by color with fuzziness, with live preview.
 <li><b>Select &gt; Grow / Similar</b> - extends the selection to similar colors (Magic Wand tolerance).
 <li><b>Select &gt; Modify</b> - Feather (Shift+F6), Expand, Contract, Border (a soft band of the given width along the edge), Smooth (removes jagged edges and stray pixels).
 <li><b>Select &gt; Inverse</b> (Shift+Ctrl+I), <b>Deselect</b> (Ctrl+D), <b>Reselect</b> (Shift+Ctrl+D).
+<li><b>Select &gt; Save Selection</b> keeps up to 8 selections in the document (also in <tt>.aps</tt> files);
+<b>Load Selection...</b> brings one back - new, added, subtracted or intersected, optionally inverted.
+<li><b>Select &gt; Transform Selection</b> scales, rotates or bends the selection itself (not the pixels), with the same
+handles and modes as Free Transform.
+<li><b>Select &gt; Edit in Quick Mask Mode</b> (<tt>Q</tt>): the area outside the selection turns red. Paint with
+black to remove, white to add, gray for soft edges - with any brush, filter or gradient. Press <tt>Q</tt> again
+to get the selection back.
 </ul>
 <p>What you can do with a selection:</p>
 <ul>
-<li><b>Edit &gt; Fill...</b> and <b>Edit &gt; Stroke...</b> (inside, center or outside).
+<li><b>Edit &gt; Fill...</b> (a color or the pattern from <b>Edit &gt; Define Pattern</b>) and <b>Edit &gt; Stroke...</b> (inside, center or outside).
+<li><b>Edit &gt; Paste in Place</b> pastes at the original position, <b>Paste Into</b> pastes into the selection as a layer with a mask.
 <li>Ctrl+J copies it to a new layer, Shift+Ctrl+J cuts it.
 <li>Filters and adjustments only work inside it.
 <li><b>Generative Fill</b> and <b>Remove</b> from the <a href="#aibar">task bar</a>.
@@ -281,8 +315,11 @@ Selected layers can be moved, grouped, merged or deleted together.
 <ul>
 <li><b>Clipping masks</b> (Alt+Ctrl+G): a layer is only visible where the layer below has pixels.
 <li><b>Adjustment layers</b> (round button, or <b>Layer &gt; New Adjustment Layer</b>): non-destructive
-Brightness/Contrast, Levels, Curves, Hue/Saturation, Desaturate, Invert, Threshold, Posterize.
-<li><b>Layer styles</b> (fx button): Drop Shadow, Outer Glow, Stroke.
+Brightness/Contrast, Levels, Curves, Exposure, Vibrance, Hue/Saturation, Desaturate, Color Balance, Black &amp; White,
+Photo Filter, Channel Mixer, Invert, Threshold, Posterize, Gradient Map, Selective Color.
+<li><b>Layer styles</b> (fx button): Drop Shadow, Outer Glow, Stroke, Inner Shadow, Inner Glow, Bevel &amp; Emboss, Satin,
+Color Overlay and Gradient Overlay (the gradient runs across the whole canvas).
+<b>Layer &gt; Layer Style</b> also copies and pastes a style to other layers and hides or shows all effects.
 <li><b>Generative layers</b>: results of the AI features, see <a href="#aigen">chapter 20</a>.
 </ul>
 </td>
@@ -343,6 +380,7 @@ Size and Pressure are in the options bar; Return applies, Esc cancels.
 <li><b>Image</b>: Image Size, Canvas Size, Image Rotation (180&deg;, 90&deg;, arbitrary, flip canvas), Crop, Trim, Reveal All, Duplicate.
 Type layers stay editable when the canvas is rotated or flipped, and also with Free Transform, Flip and Rotate
 (Distort, Perspective and Warp convert them to pixels, as in Photoshop).
+<li><b>Straighten</b> a tilted photo with the <a href="#tools">Ruler</a>: draw along something that should be level and click <i>Straighten</i>.
 <li>Pixels moved outside the canvas are kept and come back with <b>Image &gt; Reveal All</b> or when moved back.
 </ul>
 
@@ -353,11 +391,22 @@ Type layers stay editable when the canvas is rotated or flipped, and also with F
 <tr>
 <td valign="top"><img src="images/menu.jpg" width="460" height="220" alt="Filter menu"></td>
 <td valign="top">
-<p><b>Image &gt; Adjustments</b>: Brightness/Contrast, Levels (Ctrl+L), Curves (Ctrl+M), Hue/Saturation (Ctrl+U),
-Desaturate, Invert (Ctrl+I), Threshold, Posterize - all with live preview.
+<p><b>Image &gt; Adjustments</b>: Brightness/Contrast, Levels (Ctrl+L), Curves (Ctrl+M), Exposure, Vibrance,
+Hue/Saturation (Ctrl+U), Desaturate, Color Balance, Black &amp; White, Photo Filter, Channel Mixer, Invert (Ctrl+I),
+Threshold, Posterize, Gradient Map, Selective Color, Shadows/Highlights, Equalize - all with live preview.
+<b>Image &gt; Auto Tone</b>, <b>Auto Contrast</b> and <b>Auto Color</b> correct in one click.
 For non-destructive work use <a href="#layers">adjustment layers</a>.</p>
-<p><b>Filter</b>: Box Blur, Gaussian Blur, Motion Blur, Add Noise, Median, Mosaic, Sharpen, Sharpen More,
-Unsharp Mask, Emboss, Find Edges, High Pass, Liquify. <b>Ctrl+F</b> repeats the last filter.</p>
+<p><b>Edit &gt; Fade...</b> right after a filter, adjustment or brush stroke lowers its opacity and can blend it with another mode (Multiply, Screen, Overlay, ...).</p>
+<p><b>Filter</b> (each group is a submenu):<br>
+<i>Blur</i>: Average, Blur, Blur More, Box, Gaussian, Motion, Radial -
+<i>Distort</i>: Pinch, Polar Coordinates, Ripple, Spherize, Twirl, Wave -
+<i>Noise</i>: Add Noise, Despeckle, Dust &amp; Scratches, Median -
+<i>Pixelate</i>: Crystallize, Mosaic -
+<i>Render</i>: Clouds, Difference Clouds -
+<i>Sharpen</i>: Sharpen, Sharpen More, Unsharp Mask -
+<i>Stylize</i>: Diffuse, Emboss, Find Edges, Oil Paint, Solarize, Wind -
+<i>Other</i>: High Pass, Maximum, Minimum, Offset.
+Plus <b>Liquify</b>. <b>Ctrl+F</b> repeats the last filter.</p>
 <p>With a selection, filters only work inside it. With a mask active, they work on the mask.</p>
 <p><b>Filter &gt; Amiga</b>: Reduce Colors and palettes, see <a href="#amiga">chapter 22</a>.</p>
 </td>
@@ -630,13 +679,43 @@ a mask plane is written instead.
 mask plane and DPaint PBM. Opened, edited and exported again, the palette stays the same.
 </ul>
 
+<hr>
+<a name="arexx"></a>
+<h2>23. ARexx</h2>
+<p>While AmiPixelShop runs it has the ARexx port <tt>AMIPIXELSHOP</tt>. Example:</p>
+<pre>/* Correct a picture and save it as PNG */
+ADDRESS 'AMIPIXELSHOP'
+OPTIONS RESULTS
+'OPEN Work:Pictures/photo.jpg'
+'MENU Image/Auto Tone'
+'MENU Filter/Sharpen/Sharpen More'
+'SAVE RAM:photo.png'
+'INFO'
+SAY RESULT</pre>
+<table border="1" cellpadding="4" cellspacing="0" bordercolor="#444444">
+<tr bgcolor="#1e1e1e"><th align="left">Command</th><th align="left">What it does</th></tr>
+<tr><td><tt>OPEN file</tt></td><td>Opens a picture in a new tab.</td></tr>
+<tr><td><tt>SAVE [file]</tt></td><td>Saves the current document; the ending chooses the format (<tt>.aps</tt>, <tt>.png</tt>, <tt>.jpg</tt>, <tt>.iff</tt>). Without a name: under its own name.</td></tr>
+<tr><td><tt>NEW width height [TRANSPARENT]</tt></td><td>New document, white or transparent.</td></tr>
+<tr><td><tt>CLOSE [FORCE]</tt>, <tt>QUIT [FORCE]</tt></td><td>Closes the document or quits; <tt>FORCE</tt> does not ask about unsaved changes.</td></tr>
+<tr><td><tt>MENU path</tt></td><td>Runs any menu command, e.g. <tt>MENU Image/Adjustments/Invert</tt>. Commands with a dialog open it for the user; while a dialog is open, further commands return 5.</td></tr>
+<tr><td><tt>UNDO</tt>, <tt>REDO</tt></td><td>One step back or forward.</td></tr>
+<tr><td><tt>SELECT x y w h [ADD|SUBTRACT|INTERSECT]</tt></td><td>Rectangular selection; <tt>SELECTALL</tt>, <tt>DESELECT</tt>.</td></tr>
+<tr><td><tt>FGCOLOR [rrggbb]</tt>, <tt>BGCOLOR [rrggbb]</tt></td><td>Sets the color, or returns it without an argument.</td></tr>
+<tr><td><tt>INFO</tt></td><td>Returns width, height, number of layers, active layer, modified (0/1), number of documents and the name.</td></tr>
+<tr><td><tt>DOCUMENT n</tt></td><td>Switches to tab <i>n</i> (0 = first).</td></tr>
+<tr><td><tt>VERSION</tt>, <tt>HELP</tt></td><td>Returns the version or the list of commands.</td></tr>
+<tr><td><tt>TOFRONT</tt>, <tt>TOBACK</tt></td><td>Brings the AmiPixelShop screen to the front or sends it back.</td></tr>
+</table>
+<p>Return codes: 0 = OK, 5 = busy (a dialog is open, try again later), 10 = error.</p>
+
 <!-- ======================================================= PART V -->
 <hr>
 <table width="100%" cellpadding="6" cellspacing="0" border="0"><tr><td bgcolor="#1e1e1e">
 <font size="+2"><b>Part V - Reference</b></font></td></tr></table>
 
 <a name="files"></a>
-<h2>23. File formats</h2>
+<h2>24. File formats</h2>
 <table border="1" cellpadding="4" cellspacing="0" bordercolor="#444444">
 <tr bgcolor="#1e1e1e"><th align="left">Format</th><th>Open</th><th>Save</th><th align="left">Notes</th></tr>
 <tr><td><tt>.aps</tt></td><td align="center">yes</td><td align="center">yes</td><td>Native format: layers, groups, masks, styles, adjustment layers, editable text, paths, palettes, AI prompts.</td></tr>
@@ -653,7 +732,7 @@ Text and smart objects come in as pixels. Files too large for the memory open fl
 
 <hr>
 <a name="keys"></a>
-<h2>24. Keyboard shortcuts</h2>
+<h2>25. Keyboard shortcuts</h2>
 <p>"Ctrl" also works with the Amiga keys. Tool keys: see the <a href="#tools">Tools</a> table.</p>
 <table border="1" cellpadding="3" cellspacing="0" bordercolor="#444444">
 <tr bgcolor="#1e1e1e"><th align="left" colspan="2">File and edit</th><th align="left" colspan="2">Selection and layers</th></tr>
@@ -675,13 +754,13 @@ Text and smart objects come in as pixels. Files too large for the memory open fl
 <tr><td>Ctrl+F</td><td>Last filter</td><td>Ctrl+Tab</td><td>Next document</td></tr>
 <tr><td>Shift+Ctrl+X</td><td>Liquify</td><td>X / D</td><td>Swap / reset colors</td></tr>
 <tr><td>Alt+Ctrl+I / C</td><td>Image Size / Canvas Size</td><td>, / .</td><td>Brush smaller / larger</td></tr>
-<tr><td></td><td></td><td>Ctrl+R</td><td>Rulers on / off</td></tr>
+<tr><td>Q</td><td>Quick Mask on / off</td><td>Ctrl+R</td><td>Rulers on / off</td></tr>
 <tr><td></td><td></td><td>Ctrl+; / Shift+Ctrl+;</td><td>Show guides / Snap</td></tr>
 </table>
 
 <hr>
 <a name="prefs"></a>
-<h2>25. Settings files</h2>
+<h2>26. Settings files</h2>
 <table border="1" cellpadding="4" cellspacing="0" bordercolor="#444444">
 <tr><td><tt>ENVARC:AmiPixelShop.prefs</tt></td><td>Screen mode, toolbar, New Document presets, task bar, rulers, snap, AI and update settings.
 Delete it (and the copy in <tt>ENV:</tt>) to reset all settings.</td></tr>
@@ -690,7 +769,7 @@ Delete it (and the copy in <tt>ENV:</tt>) to reset all settings.</td></tr>
 
 <hr>
 <a name="limits"></a>
-<h2>26. Known limitations</h2>
+<h2>27. Known limitations</h2>
 <ul>
 <li>8 bit per channel RGB only; no CMYK, no 16 bit.
 <li>Up to 64 layers per document.
@@ -699,11 +778,13 @@ Delete it (and the copy in <tt>ENV:</tt>) to reset all settings.</td></tr>
 <li>AI results are generated at about 1 megapixel and scaled to the selection - very large selections look softer.
 <li>Variants of generative layers are not saved, only the one shown.
 <li>No graphics tablet support.
+<li>Color samplers and the ruler line are not saved; the pattern from Define Pattern is kept until you quit.
+<li>Saved selections are lost after Image Size, Canvas Size, Crop or Image Rotation.
 </ul>
 
 <hr>
 <a name="bugs"></a>
-<h2>27. Reporting bugs</h2>
+<h2>28. Reporting bugs</h2>
 <p>Testers are very welcome! Please report bugs and ideas on GitHub:</p>
 <p><b>https://github.com/radi7777/AmiPixelShop/issues</b></p>
 <p>Helpful: what you did, what happened, your setup (PiStorm model, OS version, screen mode, RAM)
@@ -711,7 +792,7 @@ and if possible a screenshot or the image.</p>
 
 <hr>
 <a name="credits"></a>
-<h2>28. License and credits</h2>
+<h2>29. License and credits</h2>
 <p>AmiPixelShop is released under the <b>MIT License</b> - see <tt>LICENSE</tt>.</p>
 <p>Created by a professional art designer, developed with the help of Claude (Anthropic).
 Written in C and 68k assembler. AmiPixelShop is an independent project and not affiliated with any other software vendor.</p>
@@ -722,6 +803,7 @@ Written in C and 68k assembler. AmiPixelShop is an independent project and not a
 <li>TweetNaCl by Daniel J. Bernstein, Bernard van Gastel, Wesley Janssen, Tanja Lange, Peter Schwabe and Sjaak Smetsers - Public Domain (signature check of updates)
 <li>AmiSSL (OpenSSL for the Amiga) - used as an installed library
 <li>Interface font Open Sans - Apache License 2.0
+<li>Icons: Lucide (ISC License), Phosphor Icons (MIT License) and drawings from PhotoCraft / craft-libs by storytold (MIT License) - see <tt>Icons/ATTRIBUTION.md</tt>
 <li>AI image models via OpenRouter - your own account and key
 </ul>
 <p><a href="#top">Back to top</a></p>
