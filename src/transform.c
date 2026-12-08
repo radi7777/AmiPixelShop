@@ -46,6 +46,14 @@ static float *uvmap;            /* Warp: je Zielpixel u, v in Quellpixeln (u < -
 static LONG uv_x0, uv_y0, uv_w, uv_h;
 #define WARP_N 16               /* Zellen je Richtung */
 
+/* "Free" ueber einer verformten Form (wie Photoshop): ein affiner Rahmen um die
+ * Form; Skalieren/Drehen/Verschieben wirken auf alle Eck- bzw. Netzpunkte.
+ * Gerendert wird weiter im verformten Modus (tf_mode). */
+static BOOL tf_ovl;
+static float o_qx[4], o_qy[4], o_wx[16], o_wy[16];
+static float o_cx, o_cy, o_sx, o_sy;
+#define AFF_UI (tf_mode == TM_AFFINE || tf_ovl)
+
 /* Ziehen */
 enum { DR_NONE, DR_MOVE, DR_ROTATE, DR_SCALE, DR_POINT };
 static float d_qx[4], d_qy[4], d_wx[16], d_wy[16];
@@ -284,11 +292,107 @@ static BOOL src_uv(float x, float y, float *u, float *v)
     }
 }
 
+/* Free ueber verformter Form: Punkte = Rahmen(jetzt) o Rahmen(Umschalten)^-1 */
+static void ovl_apply(void)
+{
+    float c = cosf(tang), s = sinf(tang);
+    LONG i;
+    for (i = 0; i < 20; i++) {
+        float px = i < 4 ? o_qx[i] : o_wx[i - 4], py = i < 4 ? o_qy[i] : o_wy[i - 4];
+        float u = (px - o_cx) / o_sx * tsx, v = (py - o_cy) / o_sy * tsy;
+        float x = tcx + c * u - s * v, y = tcy + s * u + c * v;
+        if (i < 4) { qx[i] = x; qy[i] = y; } else { wx[i - 4] = x; wy[i - 4] = y; }
+    }
+}
+
+/* Ist die verformte Form noch ein (gedrehtes, evtl. gespiegeltes) Rechteck?
+ * Dann exakt zurueck in die affine Darstellung. */
+static BOOL fit_affine(void)
+{
+    float cx[4], cy[4], e1x, e1y, e3x, e3y, l1, l3, scx = tcx, scy = tcy, ssx = tsx, ssy = tsy, sang = tang;
+    LONG i, j;
+    if (tf_mode == TM_WARP) {
+        static const LONG ci[4] = { 0, 3, 15, 12 };
+        for (i = 0; i < 4; i++) { cx[i] = wx[ci[i]]; cy[i] = wy[ci[i]]; }
+        /* innere Netzpunkte muessen bilinear (= affin) liegen */
+        for (j = 0; j < 4; j++)
+            for (i = 0; i < 4; i++) {
+                float a = i / 3.0f, b = j / 3.0f;
+                float x = (1 - a) * (1 - b) * cx[0] + a * (1 - b) * cx[1] + a * b * cx[2] + (1 - a) * b * cx[3];
+                float y = (1 - a) * (1 - b) * cy[0] + a * (1 - b) * cy[1] + a * b * cy[2] + (1 - a) * b * cy[3];
+                if (fabsf(x - wx[j * 4 + i]) > 0.05f || fabsf(y - wy[j * 4 + i]) > 0.05f)
+                    return FALSE;
+            }
+    } else
+        for (i = 0; i < 4; i++) { cx[i] = qx[i]; cy[i] = qy[i]; }
+    e1x = cx[1] - cx[0]; e1y = cy[1] - cy[0];
+    e3x = cx[3] - cx[0]; e3y = cy[3] - cy[0];
+    l1 = sqrtf(e1x * e1x + e1y * e1y);
+    l3 = sqrtf(e3x * e3x + e3y * e3y);
+    if (l1 < 0.5f || l3 < 0.5f)
+        return FALSE;
+    tang = atan2f(e1y, e1x);
+    tsx = l1 / fw;
+    tsy = (crs(e1x, e1y, e3x, e3y) < 0 ? -l3 : l3) / fh;
+    tcx = (cx[0] + cx[2]) * 0.5f;
+    tcy = (cy[0] + cy[2]) * 0.5f;
+    for (i = 0; i < 4; i++) {
+        float x, y;
+        handle_pt(i, &x, &y);
+        if (fabsf(x - cx[i]) > 0.05f || fabsf(y - cy[i]) > 0.05f) {
+            tcx = scx; tcy = scy; tsx = ssx; tsy = ssy; tang = sang;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 /* Modus wechseln: aktuelle Form uebernehmen */
 void transform_set_mode(LONG m)
 {
     LONG i, j;
-    if (!tf_on || m == tf_mode)
+    if (!tf_on)
+        return;
+    if (m == TM_AFFINE) {
+        float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
+        LONG n;
+        if (tf_mode == TM_AFFINE || tf_ovl)
+            return;
+        if (fit_affine()) {
+            tf_mode = TM_AFFINE;        /* unverformt: wieder echtes Free Transform */
+        } else {
+            /* Rahmen = achsparallele Huelle der Eck- bzw. Netzpunkte */
+            n = tf_mode == TM_WARP ? 16 : 4;
+            for (i = 0; i < n; i++) {
+                float x = tf_mode == TM_WARP ? wx[i] : qx[i], y = tf_mode == TM_WARP ? wy[i] : qy[i];
+                if (x < mnx) mnx = x;
+                if (y < mny) mny = y;
+                if (x > mxx) mxx = x;
+                if (y > mxy) mxy = y;
+            }
+            if (mxx - mnx < 1.0f) mxx = mnx + 1.0f;
+            if (mxy - mny < 1.0f) mxy = mny + 1.0f;
+            tcx = o_cx = (mnx + mxx) * 0.5f;
+            tcy = o_cy = (mny + mxy) * 0.5f;
+            tsx = o_sx = (mxx - mnx) / fw;
+            tsy = o_sy = (mxy - mny) / fh;
+            tang = 0.0f;
+            memcpy(o_qx, qx, sizeof(qx)); memcpy(o_qy, qy, sizeof(qy));
+            memcpy(o_wx, wx, sizeof(wx)); memcpy(o_wy, wy, sizeof(wy));
+            tf_ovl = TRUE;
+        }
+        tf_rendered = TRUE;
+        view_inval_all();
+        return;
+    }
+    if (tf_ovl) {
+        tf_ovl = FALSE;                 /* Punkte sind schon aktuell */
+        if (m == tf_mode) {
+            view_inval_all();
+            return;
+        }
+    }
+    if (m == tf_mode)
         return;
     if (tf_mode == TM_AFFINE)
         for (i = 0; i < 4; i++)
@@ -304,10 +408,6 @@ void transform_set_mode(LONG m)
                 wx[j * 4 + i] = (1 - s) * (1 - t) * qx[0] + s * (1 - t) * qx[1] + s * t * qx[2] + (1 - s) * t * qx[3];
                 wy[j * 4 + i] = (1 - s) * (1 - t) * qy[0] + s * (1 - t) * qy[1] + s * t * qy[2] + (1 - s) * t * qy[3];
             }
-    if (m == TM_AFFINE) {
-        /* zurueck ins Affine geht nur ohne Verformung: Form bleibt, Modus nicht */
-        return;
-    }
     tf_mode = m;
     if (m != TM_WARP)
         build_homography();
@@ -319,7 +419,7 @@ void transform_set_mode(LONG m)
 static LONG ctl_pt(LONG i, float *x, float *y)
 {
     *x = *y = 0.0f;
-    if (tf_mode == TM_AFFINE) {
+    if (AFF_UI) {
         if (i < 8)
             handle_pt(i, x, y);
         return 8;
@@ -343,12 +443,12 @@ static LONG ctl_pt(LONG i, float *x, float *y)
 
 static LONG ctl_count(void)
 {
-    return tf_mode == TM_WARP ? 16 : 8;
+    return tf_mode == TM_WARP && !tf_ovl ? 16 : 8;
 }
 
 LONG transform_mode(void)
 {
-    return tf_on ? tf_mode : -1;
+    return tf_on ? (tf_ovl ? TM_AFFINE : tf_mode) : -1;
 }
 
 /* ---- Overlay: Rahmen und Anfasser ---- */
@@ -381,7 +481,7 @@ static void tf_overlay(void)
             for (k = 0; k < 4; k++)
                 ant_line(ox + (LONG)(qx[k] * zoom), oy + (LONG)(qy[k] * zoom),
                          ox + (LONG)(qx[(k + 1) & 3] * zoom), oy + (LONG)(qy[(k + 1) & 3] * zoom), 0);
-        for (k = 0; k < n; k++) {
+        for (k = 0; k < n && !tf_ovl; k++) {
             float x, y;
             LONG a, b;
             ctl_pt(k, &x, &y);
@@ -390,7 +490,8 @@ static void tf_overlay(void)
             fill(a - 3, b - 3, 7, 7, 0xFFFFFFFF);
             frame(a - 4, b - 4, 9, 9, 0xFF000000);
         }
-        return;
+        if (!tf_ovl)
+            return;
     }
     for (i = 0; i < 8; i++) {
         handle_pt(i, &px[i], &py[i]);
@@ -565,6 +666,7 @@ static void free_state(void)
     if (uvmap) FreeVec(uvmap);
     uvmap = NULL;
     tf_mode = TM_AFFINE;
+    tf_ovl = FALSE;
     tf_on = FALSE;
     view_transform_overlay = NULL;
 }
@@ -819,7 +921,7 @@ static LONG hit_handle(LONG mx, LONG my)
 /* Punkt im (gedrehten) Rahmen? */
 static BOOL inside(float x, float y)
 {
-    if (tf_mode != TM_AFFINE) {
+    if (!AFF_UI) {
         /* Viereck aus den Eckpunkten (Warp: aeussere Ecken), Vorzeichen der Kreuzprodukte */
         float px[4], py[4];
         LONG k, pos = 0, neg = 0;
@@ -851,7 +953,7 @@ void transform_mouse_down(LONG mx, LONG my, BOOL shift)
     d_cx = tcx; d_cy = tcy;
     d_sx = tsx; d_sy = tsy;
     d_ang = tang;
-    if (tf_mode != TM_AFFINE) {
+    if (!AFF_UI) {
         memcpy(d_qx, qx, sizeof(qx)); memcpy(d_qy, qy, sizeof(qy));
         memcpy(d_wx, wx, sizeof(wx)); memcpy(d_wy, wy, sizeof(wy));
         drag_handle = h;
@@ -874,7 +976,7 @@ BOOL transform_mouse_move(LONG mx, LONG my, BOOL shift)
     float x = scr2docx(mx), y = scr2docy(my);
     if (drag == DR_NONE)
         return FALSE;
-    if (tf_mode != TM_AFFINE) {
+    if (!AFF_UI) {
         float ddx = x - d_mx, ddy = y - d_my;
         LONG i, h = drag_handle;
         memcpy(qx, d_qx, sizeof(qx)); memcpy(qy, d_qy, sizeof(qy));
@@ -946,6 +1048,18 @@ BOOL transform_mouse_move(LONG mx, LONG my, BOOL shift)
             nsy = d_sy * r;
             if (hu[h] < 0) u0 = u1 - nsx * fw; else u1 = u0 + nsx * fw;
             if (hv[h] < 0) v0 = v1 - nsy * fh; else v1 = v0 + nsy * fh;
+        } else if (shift) {
+            /* Kantenmitte mit Shift: proportional, die andere Achse um die Mitte */
+            float r = hu[h] != 0 ? nsx / d_sx : nsy / d_sy;
+            if (hu[h] != 0) {
+                nsy = d_sy * r;
+                v0 = -nsy * fh * 0.5f;
+                v1 = nsy * fh * 0.5f;
+            } else {
+                nsx = d_sx * r;
+                u0 = -nsx * fw * 0.5f;
+                u1 = nsx * fw * 0.5f;
+            }
         }
         if (fabsf(nsx * fw) < 1.0f) nsx = nsx < 0 ? -1.0f / fw : 1.0f / fw;
         if (fabsf(nsy * fh) < 1.0f) nsy = nsy < 0 ? -1.0f / fh : 1.0f / fh;
@@ -957,6 +1071,8 @@ BOOL transform_mouse_move(LONG mx, LONG my, BOOL shift)
         tcx = d_cx + c * mu - s * mv;
         tcy = d_cy + s * mu + c * mv;
     }
+    if (tf_ovl)
+        ovl_apply();
     return TRUE;
 }
 
@@ -976,7 +1092,8 @@ void transform_update(BOOL smooth)
 
 void transform_get(float *sx, float *sy, float *ang)
 {
-    *sx = tsx;
-    *sy = tsy;
+    /* Free ueber verformter Form: relativ zum Rahmen beim Umschalten */
+    *sx = tf_ovl ? tsx / o_sx : tsx;
+    *sy = tf_ovl ? tsy / o_sy : tsy;
     *ang = tang;
 }

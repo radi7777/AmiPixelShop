@@ -1421,6 +1421,13 @@ void do_command(LONG c)
         update_cursor();
         after_edit();
         break;
+    case CMD_TF_FREE:
+        if (transform_active() && !tf_dragging) {
+            transform_set_mode(0);
+            transform_update(TRUE);
+            ui_draw_options();
+        }
+        break;
     case CMD_TF_DISTORT:
     case CMD_TF_PERSP:
     case CMD_TF_WARP:
@@ -2738,6 +2745,15 @@ static int app_main(int argc, char **argv)
                 mouse_move();
                 break;
             case IDCMP_RAWKEY:
+                if (tf_dragging && ((code & 0x7F) == 0x60 || (code & 0x7F) == 0x61)) {
+                    /* Shift waehrend des Ziehens: sofort neu rechnen (proportional an/aus) */
+                    UWORD bit = (code & 0x7F) == 0x60 ? IEQUALIFIER_LSHIFT : IEQUALIFIER_RSHIFT;
+                    UWORD q = (code & 0x80) ? (qual & ~bit) : (qual | bit);
+                    tf_shift = (q & QUAL_SHIFT) != 0;
+                    if (transform_mouse_move(mouse_x, mouse_y, tf_shift))
+                        tf_pending = TRUE;
+                    break;
+                }
                 if (handle_key(code, qual))
                     quit = TRUE;
                 break;

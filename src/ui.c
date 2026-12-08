@@ -3141,7 +3141,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
         }
         if (transform_active()) {
             LONG k;
-            for (k = 1; k < 4; k++)     /* Free: zurueck geht nicht (Form bleibt verformt) */
+            for (k = 0; k < 4; k++)
                 if (x >= tfm_bx[k] && x < tfm_bx[k] + tfm_bw[k])
                     do_command(CMD_TF_FREE + k);
             if (x >= tf_bx && x < tf_bx + 96)
