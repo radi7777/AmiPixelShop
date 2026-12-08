@@ -20,6 +20,15 @@ BOOL rulers_on, guides_show = TRUE, guides_lock, guides_snap = TRUE;
 #define SNAP_PX    6            /* Fangbereich in Bildschirmpixeln */
 
 static LONG gd_idx = -1;        /* gezogene Linie */
+static Doc *gd_doc;             /* Dokument der gezogenen Linie */
+
+/* Tab gewechselt oder geschlossen, waehrend gezogen wird: Ziehen verwerfen */
+static BOOL gd_stale(void)
+{
+    if (gd_idx >= 0 && (doc != gd_doc || gd_idx >= doc->nguides))
+        gd_idx = -1;
+    return gd_idx < 0;
+}
 #define MAX_TGT (MAX_LAYERS * 3 + 3)
 static LONG tgt[MAX_TGT], ntgt;  /* Fangziele der gezogenen Linie */
 static void drag_targets(BOOL vert);
@@ -185,6 +194,8 @@ void guides_add(LONG pos, BOOL vert)
 
 static void guides_remove(LONG i)
 {
+    if (i < 0 || i >= doc->nguides)
+        return;
     inval_guide(i);
     doc->nguides--;
     for (; i < doc->nguides; i++) {
@@ -243,6 +254,7 @@ BOOL guides_ruler_down(LONG x, LONG y)
     doc->guide[doc->nguides] = left ? (LONG)floorf(scr2docx(x) + 0.5f) : (LONG)floorf(scr2docy(y) + 0.5f);
     doc->gvert[doc->nguides] = left ? 1 : 0;
     gd_idx = doc->nguides++;
+    gd_doc = doc;
     drag_targets(left);
     guides_drag_move(x, y);
     inval_guide(gd_idx);
@@ -256,6 +268,7 @@ BOOL guides_grab(LONG x, LONG y)
     if (i < 0)
         return FALSE;
     gd_idx = i;
+    gd_doc = doc;
     drag_targets(doc->gvert[i]);
     drag_status();
     return TRUE;
@@ -263,14 +276,14 @@ BOOL guides_grab(LONG x, LONG y)
 
 BOOL guides_dragging(void)
 {
-    return gd_idx >= 0;
+    return !gd_stale();
 }
 
 void guides_drag_move(LONG x, LONG y)
 {
     LONG p, i;
     float f, bd = SNAP_PX / zoom + 0.001f;
-    if (gd_idx < 0)
+    if (gd_stale())
         return;
     f = doc->gvert[gd_idx] ? scr2docx(x) : scr2docy(y);
     p = (LONG)floorf(f + 0.5f);
@@ -291,9 +304,10 @@ void guides_drag_move(LONG x, LONG y)
 
 void guides_drag_end(LONG x, LONG y)
 {
-    LONG i = gd_idx;
-    if (i < 0)
+    LONG i;
+    if (gd_stale())
         return;
+    i = gd_idx;
     guides_drag_move(x, y);
     gd_idx = -1;
     /* ausserhalb der Ansicht (z. B. zurueck ins Lineal) losgelassen: loeschen */

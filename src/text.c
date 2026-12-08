@@ -39,7 +39,7 @@ static BOOL tx_saved;           /* alte Kacheln liegen schon im Undo */
 static LONG tx_bx0, tx_by0, tx_bx1, tx_by1;    /* Umriss des gerenderten Textes */
 static Layer *tx_layer;
 static UndoRec *tx_undo;
-static char tx_buf[1024];       /* UTF-8 */
+static char tx_buf[sizeof(((TextInfo *)0)->str)];   /* UTF-8, so gross wie TextInfo.str (.aps) */
 static LONG tx_x, tx_y;         /* Grundlinie der ersten Zeile (Dokument) */
 static LONG car_x, car_y0, car_y1;     /* Schreibmarke (Dokument) */
 static LONG cv_x0, cv_y0, cv_x1, cv_y1; /* Overlay-Box am Schirm */
@@ -586,6 +586,7 @@ BOOL text_begin(LONG x, LONG y)
     tx_undo = undo_begin_struct("Type Tool");
     for (i = doc->nlayers; i > doc->active + 1; i--)
         doc->layers[i] = doc->layers[i - 1];
+    tx_layer->depth = doc->layers[doc->active]->depth;    /* in derselben Gruppe */
     doc->layers[doc->active + 1] = tx_layer;
     doc->nlayers++;
     doc->active++;
@@ -769,7 +770,8 @@ void text_commit(void)
         tx_layer->text = AllocVec(sizeof(TextInfo), MEMF_ANY | MEMF_CLEAR);
     if (tx_layer->text) {
         TextInfo *t = tx_layer->text;
-        strcpy(t->str, tx_buf);
+        strncpy(t->str, tx_buf, sizeof(t->str) - 1);
+        t->str[sizeof(t->str) - 1] = 0;
         strncpy(t->font, text_font_name(text_font), sizeof(t->font) - 1);
         t->font[sizeof(t->font) - 1] = 0;
         t->size = text_size;
@@ -889,8 +891,11 @@ void text_insert(const char *s)
     LONG len = strlen(tx_buf), n = strlen(s);
     if (!tx_on)
         return;
-    if (len + n >= (LONG)sizeof(tx_buf))
+    if (len + n >= (LONG)sizeof(tx_buf)) {
         n = sizeof(tx_buf) - 1 - len;
+        while (n > 0 && ((UBYTE)s[n] & 0xC0) == 0x80)
+            n--;                    /* kein halbes UTF-8-Zeichen */
+    }
     memcpy(tx_buf + len, s, n);
     tx_buf[len + n] = 0;
     render();

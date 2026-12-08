@@ -333,6 +333,7 @@ typedef struct UndoRec {
     Ovf *ovf;
     BOOL on_mask;                   /* Kacheln gehoeren zur Maske */
     BOOL is_path;                   /* Arbeitspfad-Eintrag: path wird getauscht */
+    BOOL no_alock;                  /* Verschieben/Transformieren: Transparenz-Sperre gilt nicht */
     struct Path *path;
 } UndoRec;
 UndoRec *undo_begin(Layer *l, const char *name);

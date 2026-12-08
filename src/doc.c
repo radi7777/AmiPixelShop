@@ -279,6 +279,7 @@ static LONG add_layer(Doc *d)
         return -1;
     for (i = d->nlayers; i > d->active + 1; i--)
         d->layers[i] = d->layers[i - 1];
+    l->depth = d->active >= 0 && d->active < d->nlayers ? d->layers[d->active]->depth : 0;
     d->layers[d->active + 1] = l;
     d->nlayers++;
     d->active++;
@@ -1378,7 +1379,7 @@ void undo_commit(UndoRec *u)
     UndoRec *r;
     if (!u)
         return;
-    if (!u->before && u->layer && (u->layer->lock & LOCK_ALPHA) && !u->on_mask) {
+    if (!u->before && u->layer && (u->layer->lock & LOCK_ALPHA) && !u->on_mask && !u->no_alock) {
         LONG i, k;
         for (i = 0; i < u->n; i++) {
             LONG idx = u->idx[i];
@@ -1805,30 +1806,47 @@ void doc_merge_visible(void)
 {
     Layer *l, *top = NULL;
     UndoRec *u;
-    LONG i, n = 0, pos = 0;
-    for (i = 0; i < doc->nlayers; i++)
-        if (doc->layers[i]->visible) {
+    UBYTE sh[MAX_LAYERS], lift[MAX_LAYERS];
+    LONG i, j, n = 0, pos = 0, w;
+    /* sichtbar = selbst und alle Gruppen darueber sichtbar (wie in flat) */
+    for (i = 0; i < doc->nlayers; i++) {
+        sh[i] = (UBYTE)layer_shown(i);
+        if (sh[i]) {
             top = doc->layers[i];
             n++;
         }
+    }
     if (n < 2)
         return;
-    if (!(l = layer_from_flat(doc->layers[doc->active]->visible ? doc->layers[doc->active]->name : top->name)))
+    /* verbleibende Ebenen: je entfernter Gruppe darueber eine Ebene hoeher */
+    for (i = 0; i < doc->nlayers; i++) {
+        LONG d = doc->layers[i]->depth;
+        lift[i] = 0;
+        if (sh[i])
+            continue;
+        for (j = i + 1; j < doc->nlayers && d > 0; j++)
+            if (doc->layers[j]->depth < d) {
+                if (sh[j])
+                    lift[i]++;
+                d = doc->layers[j]->depth;
+            }
+    }
+    if (!(l = layer_from_flat(sh[doc->active] ? doc->layers[doc->active]->name : top->name)))
         return;
     u = undo_begin_struct("Merge Visible");
     /* sichtbare entfernen (gehoeren dem Undo), neue an die Stelle der obersten */
-    for (i = 0; i < doc->nlayers; ) {
-        if (doc->layers[i]->visible) {
-            LONG k;
-            for (k = i; k < doc->nlayers - 1; k++)
-                doc->layers[k] = doc->layers[k + 1];
-            doc->nlayers--;
-            pos = i;
-        } else
-            i++;
+    for (i = 0, w = 0; i < doc->nlayers; i++) {
+        if (sh[i]) {
+            pos = w;
+            continue;
+        }
+        doc->layers[i]->depth -= lift[i];
+        doc->layers[w++] = doc->layers[i];
     }
+    doc->nlayers = w;
     for (i = doc->nlayers; i > pos; i--)
         doc->layers[i] = doc->layers[i - 1];
+    l->depth = 0;
     doc->layers[pos] = l;
     doc->nlayers++;
     doc->active = pos;
@@ -1890,6 +1908,7 @@ void doc_layer_via(BOOL cut)
         }
     for (x = doc->nlayers; x > doc->active + 1; x--)
         doc->layers[x] = doc->layers[x - 1];
+    l->depth = doc->layers[doc->active]->depth;    /* in derselben Gruppe */
     doc->layers[doc->active + 1] = l;
     doc->nlayers++;
     doc->active++;

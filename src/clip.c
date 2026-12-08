@@ -176,6 +176,10 @@ BOOL clip_copy(BOOL merged, BOOL cut)
     }
     w = x1 - x0;
     h = y1 - y0;
+    if (w <= 0 || h <= 0) {
+        status_message("The selected area is empty");
+        return FALSE;
+    }
     if (merged)
         doc_process_dirty();
     if (!(buf = AllocVec(w * h * 4, MEMF_ANY))) {
@@ -283,6 +287,7 @@ BOOL clip_paste(void)
     u = undo_begin_struct("Paste");
     for (i = doc->nlayers; i > doc->active + 1; i--)
         doc->layers[i] = doc->layers[i - 1];
+    l->depth = doc->layers[doc->active]->depth;    /* in derselben Gruppe */
     doc->layers[doc->active + 1] = l;
     doc->nlayers++;
     doc->active++;

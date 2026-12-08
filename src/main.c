@@ -1127,9 +1127,9 @@ LONG request(const char *body, const char *gadgets)
     es.es_StructSize = sizeof(es);
     es.es_Flags = 0;
     es.es_Title = (UBYTE *)"AmiPixelShop";
-    es.es_TextFormat = (UBYTE *)body;
+    es.es_TextFormat = (UBYTE *)"%s";      /* Text nie als Format: Dateinamen mit % */
     es.es_GadgetFormat = (UBYTE *)gadgets;
-    r = EasyRequestArgs(win, &es, NULL, NULL);
+    r = EasyRequestArgs(win, &es, NULL, (APTR)&body);
     redraw_all();
     return r;
 }
@@ -1283,14 +1283,14 @@ static void close_doc(void)
 
 static void open_file(const char *path)
 {
-    char err[80], msg[160];
+    char err[80], msg[400];
     Doc *d;
     status_message("Loading...");
     busy(TRUE);
     d = file_load(path, err);
     busy(FALSE);
     if (!d) {
-        sprintf(msg, "Cannot open %s:\n%s", path, err[0] ? err : "Unknown file format");
+        sprintf(msg, "Cannot open %.250s:\n%s", path, err[0] ? err : "Unknown file format");
         request(msg, "OK");
         status_message("");
         return;
@@ -1315,14 +1315,14 @@ static BOOL is_aps(const char *path)
 
 static void save_file(const char *path)
 {
-    char err[80], msg[160];
+    char err[80], msg[400];
     BOOL ok;
     status_message("Saving...");
     busy(TRUE);
     ok = file_save(doc, path, err);
     busy(FALSE);
     if (!ok) {
-        sprintf(msg, "Cannot save %s:\n%s", path, err);
+        sprintf(msg, "Cannot save %.250s:\n%s", path, err);
         request(msg, "OK");
         status_message("");
         return;
@@ -1349,6 +1349,13 @@ static void after_edit(void)
 void do_command(LONG c)
 {
     char path[256];
+
+    /* Waehrend die Maustaste zieht (Strich, Verschieben, Transformieren ...) nur
+     * Ansichtsbefehle: Undo oder Ebenenbefehle mitten im Strich tauschen Kacheln,
+     * die der Strich noch haelt (Absturz). */
+    if ((painting || moving || tf_dragging || lq_dragging || grad_drag || shaping ||
+         marquee_drag || lasso_drag || quicksel || cropping || texting) && !view_cmd(c))
+        return;
 
     /* gesperrte Ebene: Befehle, die Pixel oder Lage aendern */
     if (((c >= CMD_ADJ_BRICON && c <= CMD_FLT_LAST) || c == CMD_FILL_FG || c == CMD_FILL_BG ||
@@ -1845,7 +1852,7 @@ void do_command(LONG c)
         ok = ask_file(FALSE, path, sizeof(path));
         ask_title = NULL;
         if (ok && !file_load_palette(path, q, err)) {
-            sprintf(msg, "Cannot load the palette from %s:\n%s", path, err);
+            sprintf(msg, "Cannot load the palette from %.250s:\n%s", path, err);
             request(msg, "OK");
             ok = FALSE;
         }
@@ -1879,7 +1886,7 @@ void do_command(LONG c)
         if (!strchr(FilePart(path), '.'))
             strncat(path, ".pal", sizeof(path) - strlen(path) - 1);
         if (!file_save_palette(path, q, err)) {
-            sprintf(msg, "Cannot save %s:\n%s", path, err);
+            sprintf(msg, "Cannot save %.250s:\n%s", path, err);
             request(msg, "OK");
         } else
             status_message("Palette saved");
@@ -1952,7 +1959,7 @@ void do_command(LONG c)
         ok = file_export_iff(doc, path, err);
         busy(FALSE);
         if (!ok) {
-            sprintf(msg, "Cannot export %s:\n%s", path, err);
+            sprintf(msg, "Cannot export %.250s:\n%s", path, err);
             request(msg, "OK");
             status_message("");
         } else

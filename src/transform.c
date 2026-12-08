@@ -676,6 +676,10 @@ BOOL transform_begin(void)
     LONG n = doc->tw * doc->th, i, x, y;
     if (tf_on)
         return TRUE;
+    if (doc->hassel && (doc->selx1 <= doc->selx0 || doc->sely1 <= doc->sely0)) {
+        status_message("The selected area is empty");
+        return FALSE;
+    }
     tf_text = doc->layers[doc->active]->text && !doc->hassel;
     if (!tf_text)
         doc_rasterize_text(doc->layers[doc->active]);
@@ -826,6 +830,8 @@ void transform_apply(void)
     doc_cache_drop();
     n = doc->tw * doc->th;
     u = undo_begin(tf_layer, "Free Transform");
+    if (u)
+        u->no_alock = TRUE;
     for (i = 0; i < n; i++)
         if (tf_touched[i]) {
             undo_add(u, i, tf_orig[i]);
@@ -887,6 +893,8 @@ void transform_quick(float sx, float sy, float ang)
         UndoRec *u;
         LONG i, n = doc->tw * doc->th;
         u = undo_begin(tf_layer, "Transform");
+        if (u)
+            u->no_alock = TRUE;
         for (i = 0; i < n; i++)
             if (tf_touched[i]) {
                 undo_add(u, i, tf_orig[i]);

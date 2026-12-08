@@ -2625,7 +2625,7 @@ static LONG tabx[MAX_DOCS + 1];
 
 void ui_draw_tab(void)
 {
-    char buf[128], z[16];
+    char buf[256], z[16];
     LONG y = MENU_H + OPT_H, x = cax, i;
     fmt_zoom(z, zoom);
     fill(cax, y, caw, TAB_H, COL_PANELHD);
@@ -2639,11 +2639,11 @@ void ui_draw_tab(void)
                 color_depth_name(d->colors, cd);
             else
                 strcpy(cd, doc_target_is_mask() ? "Layer Mask/8" : "RGB/8");
-            sprintf(buf, "%s%s @ %s (%s, %s)", doc_title_of(d), d->modified ? "*" : "",
+            sprintf(buf, "%.80s%s @ %s (%.40s, %.40s)", doc_title_of(d), d->modified ? "*" : "",
                     z, d->layers[d->active]->name, cd);
         }
         else
-            sprintf(buf, "%s%s", doc_title_of(d), d->modified ? "*" : "");
+            sprintf(buf, "%.80s%s", doc_title_of(d), d->modified ? "*" : "");
         w = text_width(buf) + 40;
         tabx[i] = x;
         fill(x, y, w, TAB_H - 1, d == doc ? COL_PANEL : 0xFF333333);

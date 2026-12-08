@@ -313,6 +313,7 @@ void tool_shape(float x0, float y0, float x1, float y1)
                           shape_type == SHAPE_ELLIPSE ? "Ellipse Tool" : "Line Tool");
     for (i = doc->nlayers; i > doc->active + 1; i--)
         doc->layers[i] = doc->layers[i - 1];
+    l->depth = doc->layers[doc->active]->depth;    /* in derselben Gruppe */
     doc->layers[doc->active + 1] = l;
     doc->nlayers++;
     doc->active++;

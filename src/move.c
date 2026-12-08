@@ -282,7 +282,10 @@ static void mm_end(BOOL chain)
         } else if (no)
             FreeVec(no);
         for (i = 0; i < n; i++) {
-            tile_update_flag(doc, mm_layer->mask[i], i % doc->tw, i / doc->tw);
+            if (mm_layer->mask[i] == mm_orig[i])
+                continue;       /* nicht ersetzt (kein Speicher): Original bleibt in der Maske */
+            if (mm_layer->mask[i])
+                tile_update_flag(doc, mm_layer->mask[i], i % doc->tw, i / doc->tw);
             if (u)
                 undo_add(u, i, mm_orig[i]);
             else if (mm_orig[i])
@@ -326,6 +329,10 @@ void move_begin(void)
     LONG i, n = ntiles(), x, y;
     if (mv_active)
         return;
+    if (doc->hassel && (doc->selx1 <= doc->selx0 || doc->sely1 <= doc->sely0)) {
+        status_message("The selected area is empty");
+        return;
+    }
     mv_group = FALSE;
     mm_only = FALSE;
     {
@@ -483,6 +490,10 @@ fail:
     mv_orig = NULL;
     mv_touched = NULL;
     mv_active = FALSE;
+    if (mv_text_undo) {
+        undo_discard(mv_text_undo);
+        mv_text_undo = NULL;
+    }
 }
 
 /* Kacheln im Rechteck (Dokumentkoordinaten) aus mv_base + Schwebe neu bauen */
@@ -747,6 +758,8 @@ void move_end(void)
 static void end_layer(UndoRec *u)
 {
     LONG i, n = ntiles();
+    if (u)
+        u->no_alock = TRUE;     /* wie Photoshop: gesperrte Transparenz verhindert kein Verschieben */
     /* ganze Ebene verschoben: was ueber den Rand ragt, bleibt im Ueberhang */
     if (!mv_float && (cur_dx || cur_dy)) {
         LONG x0 = 0, y0 = 0, x1 = doc->w, y1 = doc->h;
