@@ -647,6 +647,9 @@ enum { BGS_CONTINUOUS, BGS_ONCE, BGS_SWATCH };   /* Hintergrund-Radiergummi: Pro
 extern LONG bgerase_tol, bgerase_sampling;
 extern BOOL bgerase_contig, bgerase_protect;
 void stroke_begin_bg(float x, float y);
+extern BOOL brush_crep, crep_contig;            /* Pinsel: Farbe ersetzen */
+extern LONG crep_mode, crep_tol, crep_sampling;
+void stroke_begin_crep(float x, float y);
 extern LONG retouch_strength, retouch_mode, toning_mode, toning_exposure;
 void stroke_begin_fx(float x, float y, LONG fx);
 void history_brush_begin(float x, float y);

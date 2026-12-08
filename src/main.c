@@ -501,7 +501,7 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
             break;
         }
         {   /* Bleistift: harte Spitze */
-            BOOL pen = t == T_BRUSH ? brush_pencil : eraser_mode == ERASER_PENCIL;
+            BOOL pen = t == T_BRUSH ? brush_pencil && !brush_crep : eraser_mode == ERASER_PENCIL;
             if (pen != paint_pencil) {
                 paint_pencil = pen;
                 brush_rebuild();
@@ -513,6 +513,12 @@ static void mouse_down(UWORD qual, ULONG secs, ULONG mics)
                 stroke_to(dx, dy);
             } else
                 stroke_begin_bg(dx, dy);
+        } else if (t == T_BRUSH && brush_crep) {
+            if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
+                stroke_begin_crep(last_bx, last_by);
+                stroke_to(dx, dy);
+            } else
+                stroke_begin_crep(dx, dy);
         } else if ((qual & QUAL_SHIFT) && last_bx >= 0.0f) {
             /* Shift+Klick: gerade Linie vom letzten Punkt */
             stroke_begin(last_bx, last_by, t == T_ERASER);

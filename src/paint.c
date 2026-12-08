@@ -56,6 +56,15 @@ static ULONG s_color;            /* Farbe des Strichs (bei Maske: Grauwert) */
 /* Hintergrund-Radiergummi: radiert nur Farben nahe der Probe */
 LONG bgerase_tol = 50, bgerase_sampling = BGS_CONTINUOUS;
 BOOL bgerase_contig = TRUE, bgerase_protect;
+/* Farbe-ersetzen-Pinsel: gleiche Farbwahl wie oben, malt mit der Vordergrundfarbe
+ * in einer Farb-Fuellmethode; Alpha bleibt */
+BOOL brush_crep;
+LONG crep_mode = BM_COLOR, crep_tol = 30, crep_sampling = BGS_CONTINUOUS;
+BOOL crep_contig = TRUE;
+static BOOL s_crep, s_crep_req;
+static LONG s_crep_mode;
+static LONG w_tol, w_sampling;  /* Einstellungen des laufenden Strichs */
+static BOOL w_contig, w_protect;
 static BOOL s_bg, s_bg_req, s_bg_first;
 static ULONG s_bgcol;
 static UBYTE *bg_w;              /* Gewicht je Pixel des Tupfers (Groesse wie bmask) */
@@ -357,7 +366,7 @@ static LONG col_dist(ULONG a, ULONG b)
  * Ergebnis in bg_w, Rueckgabe FALSE: nichts zu radieren */
 static BOOL bg_weights(float cx, float cy, LONG bx0, LONG by0, LONG x0, LONG y0, LONG x1, LONG y1)
 {
-    LONG s = bmask_size, T = bgerase_tol * 255 / 100, x, y, any = 0;
+    LONG s = bmask_size, T = w_tol * 255 / 100, x, y, any = 0;
     LONG mx = (LONG)floorf(cx), my = (LONG)floorf(cy);
     ULONG ref;
     if (bg_w_size < s * s) {
@@ -373,9 +382,9 @@ static BOOL bg_weights(float cx, float cy, LONG bx0, LONG by0, LONG x0, LONG y0,
     if (my < 0) my = 0;
     if (mx >= doc->w) mx = doc->w - 1;
     if (my >= doc->h) my = doc->h - 1;
-    if (bgerase_sampling == BGS_SWATCH)
+    if (w_sampling == BGS_SWATCH)
         ref = 0xFF000000 | bg_color;
-    else if (bgerase_sampling == BGS_ONCE && !s_bg_first)
+    else if (w_sampling == BGS_ONCE && !s_bg_first)
         ref = s_bgcol;
     else
         ref = orig_px(mx, my);
@@ -392,12 +401,12 @@ static BOOL bg_weights(float cx, float cy, LONG bx0, LONG by0, LONG x0, LONG y0,
                 continue;
             d = col_dist(p, ref);
             w = d <= T ? 255 : d < T + 16 ? 255 * (T + 16 - d) / 16 : 0;
-            if (w && bgerase_protect && col_dist(p, fg_color) <= T)
+            if (w && w_protect && col_dist(p, fg_color) <= T)
                 w = 0;
             bg_w[i] = (UBYTE)w;
             any |= w;
         }
-    if (any && bgerase_contig) {
+    if (any && w_contig) {
         /* Fuellen ab der Mitte (4er-Nachbarschaft) ueber Pixel mit Gewicht;
          * Erreichtes wird mit Bit 0 = 1 markiert, der Rest geloescht */
         LONG sp = 0, cxi = mx - bx0, cyi = my - by0;
@@ -451,6 +460,39 @@ static BOOL bg_weights(float cx, float cy, LONG bx0, LONG by0, LONG x0, LONG y0,
     return any != 0;
 }
 
+/* Farbe ersetzen: Ziel je Pixel = Vordergrundfarbe in crep_mode ueber dem
+ * Original (als deckend gerechnet), gemischt mit der Deckung; Alpha bleibt */
+static void crep_span(ULONG *px, const ULONG *orig, UBYTE *cov, const UBYTE *mask,
+                      const UBYTE *sel, LONG n, ULONG flow, ULONG opacity)
+{
+    LONG i, sh;
+    flow += flow >> 7;
+    opacity += opacity >> 7;
+    for (i = 0; i < n; i++) {
+        ULONG m = mask[i], c, k, o, tgt, fgs, out;
+        if (!m)
+            continue;
+        m = (m * flow) >> 8;
+        c = cov[i];
+        c += ((255 - c) * m * 257 + 0x8080) >> 16;
+        cov[i] = (UBYTE)c;
+        k = (c * opacity) >> 8;
+        if (sel)
+            k = (k * sel[i] * 257 + 0x8080) >> 16;
+        o = orig[i];
+        tgt = 0xFF000000 | o;
+        fgs = 0xFF000000 | fg_color;
+        span_blend(&tgt, &fgs, 1, 255, s_crep_mode);
+        k += k >> 7;            /* 0..256 */
+        out = o & 0xFF000000;
+        for (sh = 0; sh < 24; sh += 8) {
+            LONG a = (o >> sh) & 0xFF, b = (tgt >> sh) & 0xFF;
+            out |= (ULONG)(a + (((b - a) * (LONG)k) >> 8)) << sh;
+        }
+        px[i] = out;
+    }
+}
+
 static void dab(float cx, float cy)
 {
     LONG s = bmask_size;
@@ -471,7 +513,7 @@ static void dab(float cx, float cy)
     if (y1 > doc->h) y1 = doc->h;
     if (x0 >= x1 || y0 >= y1)
         return;
-    if (s_bg && !bg_weights(cx, cy, bx0, by0, x0, y0, x1, y1))
+    if ((s_bg || s_crep) && !bg_weights(cx, cy, bx0, by0, x0, y0, x1, y1))
         return;
 
     for (ty = y0 >> TILE_SHIFT; ty <= (y1 - 1) >> TILE_SHIFT; ty++)
@@ -512,6 +554,11 @@ static void dab(float cx, float cy)
 
             for (y = ay0; y < ay1; y++) {
                 LONG off = ((y - ty0) << TILE_SHIFT) + (ax0 - tx0);
+                if (s_crep) {
+                    crep_span(t->px + off, orig + off, cov_map[idx] + off, bg_w + (y - by0) * s + (ax0 - bx0),
+                              doc->hassel ? doc->sel + y * doc->w + ax0 : NULL, ax1 - ax0, flow, opac);
+                    continue;
+                }
                 if (s_clone) {
                     LONG i;
                     for (i = 0; i < ax1 - ax0; i++)
@@ -550,6 +597,14 @@ static void stroke_start(float x, float y, BOOL erase, BOOL clone)
     s_color = fg_color;
     s_bg = s_bg_req && erase && !doc_target_is_mask();
     s_bg_req = FALSE;
+    s_crep = s_crep_req && !erase && !clone && !doc_target_is_mask();
+    s_crep_req = FALSE;
+    if (s_crep) {
+        w_tol = crep_tol; w_sampling = crep_sampling; w_contig = crep_contig; w_protect = FALSE;
+        s_crep_mode = crep_mode;
+    } else {
+        w_tol = bgerase_tol; w_sampling = bgerase_sampling; w_contig = bgerase_contig; w_protect = bgerase_protect;
+    }
     s_bg_first = TRUE;
     if (doc_target_is_mask()) {
         /* in der Maske: Grau malen; Radiergummi malt mit der Hintergrundfarbe */
@@ -572,6 +627,15 @@ void stroke_begin(float x, float y, BOOL erase)
     s_fx = 0;
     s_heal = FALSE;
     stroke_start(x, y, erase, FALSE);
+}
+
+/* Farbe-ersetzen-Pinsel */
+void stroke_begin_crep(float x, float y)
+{
+    s_fx = 0;
+    s_heal = FALSE;
+    s_crep_req = TRUE;
+    stroke_start(x, y, FALSE, FALSE);
 }
 
 /* Hintergrund-Radiergummi */
@@ -975,8 +1039,10 @@ void stroke_end(void)
         static const char *fxn[8] = { "", "Blur Tool", "Sharpen Tool", "Smudge Tool", "Dodge Tool", "Burn Tool",
                                       "Sponge Tool", "Sponge Tool" };
         u = undo_begin_target(s_heal ? (s_heal_src ? "Healing Brush" : "Spot Healing Brush") : s_hist ? "History Brush" : s_fx ? fxn[s_fx] :
-                              s_clone ? "Clone Stamp" : s_bg ? "Background Eraser" : s_erase ? "Eraser" : "Brush Tool");
+                              s_clone ? "Clone Stamp" : s_bg ? "Background Eraser" : s_crep ? "Color Replacement" :
+                              s_erase ? "Eraser" : "Brush Tool");
         s_bg = FALSE;
+        s_crep = FALSE;
         s_hist = FALSE;
     }
     for (i = 0; i < ntouched; i++) {

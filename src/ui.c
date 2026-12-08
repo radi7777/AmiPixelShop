@@ -277,6 +277,7 @@ static Slider sl_tflow = { "Flow:", &toning_exposure, 1, 100, "%", FALSE, nop_ch
 static Slider sl_metol = { "Tolerance:", &merase_tol, 0, 255, "", FALSE, nop_changed };
 static Slider sl_meopac = { "Opacity:", &merase_opacity, 1, 100, "%", FALSE, nop_changed };
 static Slider sl_bgtol = { "Tolerance:", &bgerase_tol, 0, 100, "%", FALSE, nop_changed };
+static Slider sl_crtol = { "Tolerance:", &crep_tol, 0, 100, "%", FALSE, nop_changed };
 static Slider sl_sradius = { "Radius:", &shape_radius, 0, 500, "px", FALSE, nop_changed };
 static Slider sl_ssides = { "Sides:", &shape_sides, 3, 64, "", FALSE, nop_changed };
 /* Formen in der Optionsleiste (Reihenfolge wie Photoshop) */
@@ -796,14 +797,29 @@ void ui_draw_options(void)
             chk_w[1] = x - chk_x[1];
             break;
         }
+        if (tool == T_BRUSH && brush_crep) {
+            /* Farbe ersetzen: Methode, Probe, Grenzen, Toleranz */
+            static const char *bm[3] = { "Brush", "Pencil", "Color Replace" };
+            static const char *cm[4] = { "Hue", "Saturation", "Color", "Luminosity" };
+            static const char *sm[3] = { "Continuous", "Once", "Swatch" };
+            static const char *lm[2] = { "Discontiguous", "Contiguous" };
+            x = brush_button(x, y) + 12;
+            x = button_group(x, y, bm, 3, 0, 2) + 16;
+            x = button_group(x, y, cm, 4, 3, crep_mode - BM_HUE) + 12;
+            x = button_group(x, y, sm, 3, 7, crep_sampling) + 12;
+            x = button_group(x, y, lm, 2, 10, crep_contig ? 1 : 0) + 16;
+            opt_sliders[n_opt_sliders++] = &sl_crtol;
+            x = slider_draw(&sl_crtol, x, ty) + 14;
+            break;
+        }
         x = brush_button(x, y) + 12;
         opt_sliders[n_opt_sliders++] = &sl_opac;
         opt_sliders[n_opt_sliders++] = &sl_flow;
         for (i = 0; i < n_opt_sliders; i++)
             x = slider_draw(opt_sliders[i], x, ty) + 14;
         if (tool == T_BRUSH) {
-            static const char *bm[2] = { "Brush", "Pencil" };
-            x = button_group(x + 4, y, bm, 2, 0, brush_pencil ? 1 : 0);
+            static const char *bm[3] = { "Brush", "Pencil", "Color Replace" };
+            x = button_group(x + 4, y, bm, 3, 0, brush_pencil ? 1 : 0);
         } else {
             static const char *em[4] = { "Brush", "Pencil", "Magic", "Background" };
             x = button_group(x + 4, y, em, 4, 0, eraser_mode);
@@ -3249,10 +3265,25 @@ BOOL ui_mouse_down(LONG x, LONG y)
                     return TRUE;
                 }
             }
-            for (i = 0; i < (tool == T_BRUSH ? 2 : 4); i++)
+            if (tool == T_BRUSH && brush_crep && !(x >= brush_bx && x < brush_bx + 70))
+                for (i = 3; i < 12; i++)
+                    if (x >= gb_x[i] && x < gb_x[i] + gb_w[i]) {
+                        if (i < 7)
+                            crep_mode = BM_HUE + i - 3;
+                        else if (i < 10)
+                            crep_sampling = i - 7;
+                        else
+                            crep_contig = i == 11;
+                        ui_draw_options();
+                        return TRUE;
+                    }
+            for (i = 0; i < (tool == T_BRUSH ? 3 : 4); i++)
                 if (x >= gb_x[i] && x < gb_x[i] + gb_w[i] && (magic || !(x >= brush_bx && x < brush_bx + 70))) {
-                    if (tool == T_BRUSH)
-                        brush_pencil = i == 1;
+                    if (tool == T_BRUSH) {
+                        brush_crep = i == 2;
+                        if (i < 2)
+                            brush_pencil = i == 1;
+                    }
                     else
                         eraser_mode = i;
                     ui_draw_options();
