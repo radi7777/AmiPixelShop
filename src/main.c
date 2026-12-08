@@ -785,7 +785,7 @@ static void mouse_move(void)
     } else if (quicksel) {
         /* entlang der Strecke tupfen (Abstand ~ halber Radius) */
         float ddx = dx - qs_lx, ddy = dy - qs_ly, dist = sqrtf(ddx * ddx + ddy * ddy);
-        float step = brush_size * 0.25f, t;
+        float step = brush_size * (tool == T_SELBRUSH ? 0.08f : 0.25f), t;    /* weicher Rand: dicht tupfen */
         if (step < 1.0f) step = 1.0f;
         if (dist >= step) {
             for (t = step; t <= dist; t += step)
