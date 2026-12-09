@@ -75,7 +75,9 @@ static void busy(BOOL on);
 static ULONG ask_screenmode(struct Screen *on, ULONG initial);
 static BOOL mode_size(ULONG id, LONG *w, LONG *h);
 static void after_edit(void);
-static BOOL switch_screen(ULONG modeid);
+static BOOL switch_display(BOOL inwin, ULONG modeid);
+static void close_screen(void);
+static void win_resized(void);
 static float mv_sx, mv_sy;
 static LONG mv_dx, mv_dy;
 static char last_drawer[256] = "Work:";
@@ -133,7 +135,7 @@ static BOOL view_cmd(LONG c)
 /* Befehle, die im Maskierungsmodus bleiben (wirken auf die Maske oder nur auf die Ansicht) */
 static BOOL qmask_keeps(LONG c)
 {
-    return view_cmd(c) || c == CMD_ABOUT || c == CMD_TOOLBAR || c == CMD_SCREENMODE || c == CMD_TASKBAR ||
+    return view_cmd(c) || c == CMD_ABOUT || c == CMD_TOOLBAR || c == CMD_SCREENMODE || c == CMD_WINMODE || c == CMD_TASKBAR ||
            c == CMD_AI_SETTINGS || c == CMD_AI_KEY || c == CMD_UPD_CHECK || c == CMD_UPD_AUTO ||
            c == CMD_NEW || c == CMD_OPEN || c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_QUIT ||
            c == CMD_CLOSE || c == CMD_CLOSE_ALL || c == CMD_NEXT_DOC || c == CMD_EXPORT_IFF ||
@@ -1427,7 +1429,7 @@ static BOOL ask_file(BOOL save, char *out, LONG outlen)
         strcat(init, ask_ext);
     }
     fr = AllocAslRequestTags(ASL_FileRequest,
-        ASLFR_Screen, (ULONG)scr,
+        ASLFR_Screen, (ULONG)win->WScreen,
         ASLFR_TitleText, (ULONG)(ask_title ? ask_title : !save ? "Open" :
                                  strcmp(ask_ext, ".aps") ? "Export as IFF ILBM" : "Save As (.aps, .png, .jpg, .iff)"),
         ASLFR_DoSaveMode, savemode,
@@ -1980,12 +1982,15 @@ void do_command(LONG c)
         after_edit();
         break; }
     case CMD_SCREENMODE: {
-        ULONG id = ask_screenmode(scr, GetVPModeID(&scr->ViewPort));
+        /* im Fenstermodus: zurueck auf einen eigenen Bildschirm in diesem Modus */
+        ULONG cur = !gfx_inwin ? GetVPModeID(&scr->ViewPort) :
+                    pref_mode != INVALID_ID ? pref_mode : GetVPModeID(&win->WScreen->ViewPort);
+        ULONG id = ask_screenmode(win->WScreen, cur);
         LONG w, h;
         redraw_all();
-        if (id != INVALID_ID && mode_size(id, &w, &h) && id != GetVPModeID(&scr->ViewPort)) {
+        if (id != INVALID_ID && mode_size(id, &w, &h) && (gfx_inwin || id != cur)) {
             finish_interaction();
-            if (!switch_screen(id)) {
+            if (!switch_display(FALSE, id)) {
                 if (!win) {
                     quit = TRUE;    /* kein Bildschirm mehr */
                     break;
@@ -1993,10 +1998,42 @@ void do_command(LONG c)
                 request("This screen mode could not be opened.", "OK");
             } else {
                 pref_mode = id;
+                pref_winmode = FALSE;
                 ui_prefs_save();
             }
         }
         break; }
+    case CMD_WINMODE:
+        finish_interaction();
+        if (!gfx_inwin) {
+            if (switch_display(TRUE, INVALID_ID)) {
+                pref_winmode = TRUE;
+                ui_prefs_save();
+            } else if (!win) {
+                quit = TRUE;
+                break;
+            } else
+                request("A window on the Workbench needs a Workbench\n"
+                        "on a graphics card with more than 256 colors.", "OK");
+        } else {
+            ULONG id = pref_mode;
+            LONG w, h;
+            if (id == INVALID_ID || !mode_size(id, &w, &h)) {
+                id = ask_screenmode(win->WScreen, GetVPModeID(&win->WScreen->ViewPort));
+                redraw_all();
+            }
+            if (id == INVALID_ID || !mode_size(id, &w, &h))
+                break;
+            if (switch_display(FALSE, id)) {
+                pref_mode = id;
+                pref_winmode = FALSE;
+                ui_prefs_save();
+            } else if (!win)
+                quit = TRUE;
+            else
+                request("This screen mode could not be opened.", "OK");
+        }
+        break;
     case CMD_TOOLBAR:
         ui_toolbar_dialog();
         break;
@@ -2868,8 +2905,12 @@ LONG rexx_command(const char *cmd, char *result, LONG rlen)
         return 0;
     }
     if (!strcmp(w, "TOFRONT") || !strcmp(w, "TOBACK")) {
-        if (w[2] == 'F')
-            ScreenToFront(scr);
+        if (w[2] == 'F') {
+            if (gfx_inwin)
+                WindowToFront(win);
+            ScreenToFront(win->WScreen);
+        } else if (gfx_inwin)
+            WindowToBack(win);
         else
             ScreenToBack(scr);
         return 0;
@@ -2894,14 +2935,8 @@ static void cleanup(void)
         doc_free(doc);
     ndocs = 0;
     doc = NULL;
-    if (win) {
-        if (ptr_hidden)
-            ClearPointer(win);
-        CloseWindow(win);
-    }
-    if (scr) CloseScreen(scr);
+    close_screen();
     if (blank_ptr) FreeVec(blank_ptr);
-    if (bb) FreeVec(bb);
     if (timer_open) CloseDevice((struct IORequest *)treq);
     if (treq) DeleteIORequest((struct IORequest *)treq);
     if (tport) DeleteMsgPort(tport);
@@ -2996,9 +3031,75 @@ static BOOL open_screen(ULONG modeid)
     return win && bb;
 }
 
+/* Fenster auf der Workbench (Grafikkarte, mehr als 256 Farben noetig).
+ * Lage und Groesse in ENV(ARC):AmiPixelShop/window ("x y b h") */
+static BOOL open_wbwin(void)
+{
+    struct Screen *wbs;
+    LONG l, t, w, h, top, bw, bh;
+    char b[48];
+
+    if (!(P96Base || CyberGfxBase) || !(wbs = LockPubScreen(NULL)))
+        return FALSE;
+    if (GetBitMapAttr(wbs->RastPort.BitMap, BMA_DEPTH) <= 8) {
+        UnlockPubScreen(NULL, wbs);
+        return FALSE;
+    }
+    top = wbs->BarHeight + 1;
+    w = wbs->Width * 9 / 10;
+    h = (wbs->Height - top) * 9 / 10;
+    l = (wbs->Width - w) / 2;
+    t = top + (wbs->Height - top - h) / 2;
+    if (GetVar("AmiPixelShop/window", b, sizeof(b), GVF_GLOBAL_ONLY) > 0) {
+        char *p = b;
+        l = strtol(p, &p, 10); t = strtol(p, &p, 10);
+        w = strtol(p, &p, 10); h = strtol(p, &p, 10);
+    }
+    if (w > wbs->Width) w = wbs->Width;
+    if (h > wbs->Height - top) h = wbs->Height - top;
+    if (w < 640) w = 640;
+    if (h < 400) h = 400;
+    if (l < 0 || l + w > wbs->Width) l = wbs->Width - w > 0 ? wbs->Width - w : 0;
+    if (t < top || t + h > wbs->Height) t = wbs->Height - h > top ? wbs->Height - h : top;
+    win = OpenWindowTags(NULL,
+        WA_PubScreen, (ULONG)wbs,
+        WA_Left, l, WA_Top, t, WA_Width, w, WA_Height, h,
+        WA_Title, (ULONG)"AmiPixelShop", WA_ScreenTitle, (ULONG)"AmiPixelShop",
+        WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
+        WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE,
+        WA_SmartRefresh, TRUE, WA_NoCareRefresh, TRUE,
+        WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_ReportMouse, TRUE,
+        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS |
+                  IDCMP_NEWSIZE | IDCMP_CLOSEWINDOW,
+        TAG_DONE);
+    UnlockPubScreen(NULL, wbs);
+    if (!win)
+        return FALSE;
+    gfx_inwin = TRUE;
+    gfx_ox = win->BorderLeft;
+    gfx_oy = win->BorderTop;
+    bw = win->BorderLeft + win->BorderRight;
+    bh = win->BorderTop + win->BorderBottom;
+    /* Innenbereich wie bei den Bildschirmmodi: 1024 x 600 bis 2560 x 1600 */
+    WindowLimits(win, 1024 + bw < win->Width ? 1024 + bw : win->Width,
+                 600 + bh < win->Height ? 600 + bh : win->Height, 2560 + bw, 1600 + bh);
+    SW = win->Width - bw;
+    SH = win->Height - bh;
+    if (SW > 2560) SW = 2560;
+    if (SH > 1600) SH = 1600;
+    bb = AllocVec(SW * SH * 4, MEMF_ANY);
+    return bb != NULL;
+}
+
 static void close_screen(void)
 {
     if (win) {
+        if (gfx_inwin) {        /* Lage und Groesse fuer den naechsten Start */
+            char b[48];
+            sprintf(b, "%ld %ld %ld %ld", (long)win->LeftEdge, (long)win->TopEdge,
+                    (long)win->Width, (long)win->Height);
+            SetVar("AmiPixelShop/window", b, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+        }
         if (ptr_hidden)
             ClearPointer(win);
         ptr_hidden = FALSE;
@@ -3011,28 +3112,14 @@ static void close_screen(void)
     win = NULL;
     scr = NULL;
     bb = NULL;
+    gfx_inwin = FALSE;
+    gfx_ox = gfx_oy = 0;
 }
 
-/* Bildschirmmodus wechseln, ohne neu zu starten */
-static BOOL switch_screen(ULONG modeid)
+/* nach neuer Groesse alles neu anordnen und zeichnen */
+static void display_relayout(void)
 {
-    ULONG old = GetVPModeID(&scr->ViewPort);
-    LONG ow = SW, oh = SH, i;
-    if (!mode_size(modeid, &SW, &SH)) {
-        SW = ow;
-        SH = oh;
-        return FALSE;
-    }
-    view_save();
-    close_screen();
-    if (!open_screen(modeid)) {
-        /* zurueck zum alten Modus */
-        close_screen();
-        SW = ow;
-        SH = oh;
-        if (!open_screen(old))
-            return FALSE;       /* sehr unwahrscheinlich: Programm endet */
-    }
+    LONG i;
     gfx_noclip();
     view_free();
     view_init();
@@ -3042,7 +3129,59 @@ static BOOL switch_screen(ULONG modeid)
     ui_draw_all();
     view_inval_all();
     view_flush();
-    return TRUE;
+}
+
+/* eigener Bildschirm (modeid) oder Fenster auf der Workbench, ohne Neustart.
+ * Geht das nicht, bleibt die bisherige Anzeige (dann FALSE). */
+static BOOL switch_display(BOOL inwin, ULONG modeid)
+{
+    BOOL oldwin = gfx_inwin, ok;
+    ULONG old = oldwin ? INVALID_ID : GetVPModeID(&scr->ViewPort);
+    LONG ow = SW, oh = SH;
+    if (!inwin && !mode_size(modeid, &SW, &SH)) {
+        SW = ow;
+        SH = oh;
+        return FALSE;
+    }
+    view_save();
+    close_screen();
+    ok = inwin ? open_wbwin() : open_screen(modeid);
+    if (!ok) {
+        /* zurueck zur alten Anzeige */
+        close_screen();
+        SW = ow;
+        SH = oh;
+        if (!(oldwin ? open_wbwin() : open_screen(old))) {
+            close_screen();
+            return FALSE;       /* sehr unwahrscheinlich: Programm endet */
+        }
+    }
+    display_relayout();
+    return ok;
+}
+
+/* Fenster auf der Workbench wurde groesser oder kleiner gezogen */
+static void win_resized(void)
+{
+    LONG nw, nh;
+    ULONG *nb;
+    if (!gfx_inwin || !win)
+        return;
+    nw = win->Width - win->BorderLeft - win->BorderRight;
+    nh = win->Height - win->BorderTop - win->BorderBottom;
+    if (nw > 2560) nw = 2560;
+    if (nh > 1600) nh = 1600;
+    if (nw <= 0 || nh <= 0 || (nw == SW && nh == SH))
+        return;
+    if (!(nb = AllocVec(nw * nh * 4, MEMF_ANY)))
+        return;                 /* bleibt bei der alten Groesse */
+    finish_interaction();
+    view_save();
+    FreeVec(bb);
+    bb = nb;
+    SW = nw;
+    SH = nh;
+    display_relayout();
 }
 
 static BOOL open_display(void)
@@ -3051,6 +3190,12 @@ static BOOL open_display(void)
     struct TagItem bidtags[5];
     ULONG modeid;
 
+    ui_prefs_mode();            /* liest auch pref_winmode */
+    if (pref_winmode) {
+        if (open_wbwin())
+            goto open_ok;
+        close_screen();         /* keine Grafikkarten-Workbench: eigener Bildschirm */
+    }
     if (!(wb = LockPubScreen(NULL)))
         return FALSE;
     SW = wb->Width;
@@ -3091,6 +3236,9 @@ static BOOL open_display(void)
 open:
     blank_ptr = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
     return open_screen(modeid);
+open_ok:
+    blank_ptr = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
+    return TRUE;
 }
 
 /* Kommandozeile: AmiPixelShop BLITTEST - Tempo der Uebertragung in den Bildschirm
@@ -3372,12 +3520,23 @@ static int app_main(int argc, char **argv)
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class, secs = im->Seconds, mics = im->Micros;
             UWORD code = im->Code, qual = im->Qualifier;
-            mouse_x = im->MouseX;
-            mouse_y = im->MouseY;
+            /* Klick auf den Fensterrahmen: nicht an die Oberflaeche */
+            BOOL outside = gfx_inwin && (im->MouseX < gfx_ox || im->MouseY < gfx_oy ||
+                                         im->MouseX >= gfx_ox + SW || im->MouseY >= gfx_oy + SH);
+            mouse_x = IM_X(im);
+            mouse_y = IM_Y(im);
             ReplyMsg((struct Message *)im);
 
             switch (class) {
+            case IDCMP_NEWSIZE:
+                win_resized();
+                break;
+            case IDCMP_CLOSEWINDOW:
+                do_command(CMD_QUIT);
+                break;
             case IDCMP_MOUSEBUTTONS:
+                if (outside && (code == SELECTDOWN || code == MENUDOWN))
+                    break;
                 if (code == MENUDOWN)
                     ui_right_click(mouse_x, mouse_y);
                 else if (code == SELECTDOWN)
@@ -3422,6 +3581,8 @@ static int app_main(int argc, char **argv)
                 break;
             }
         }
+        if (!quit)
+            win_resized();      /* auch Groessenaenderungen waehrend eines Dialogs */
         apply_move();
         mag_update();
         view_flush();

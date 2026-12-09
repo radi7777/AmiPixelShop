@@ -26,6 +26,22 @@ LONG SW, SH;
 ULONG *bb;
 struct Screen *scr;
 struct Window *win;
+BOOL gfx_inwin;
+LONG gfx_ox, gfx_oy;
+
+/* Mauskoordinaten eines Fensters -> Innenbereich, wie auf dem eigenen Bildschirm
+ * nie ausserhalb */
+LONG im_x(LONG x)
+{
+    x -= gfx_ox;
+    return x < 0 ? 0 : x >= SW ? SW - 1 : x;
+}
+
+LONG im_y(LONG y)
+{
+    y -= gfx_oy;
+    return y < 0 ? 0 : y >= SH ? SH - 1 : y;
+}
 
 static LONG clx0, cly0, clx1, cly1;
 
@@ -286,12 +302,12 @@ void blit(LONG x, LONG y, LONG w, LONG h)
     if (w <= 0 || h <= 0)
         return;
     if (!P96Base) {
-        WritePixelArray(bb, x, y, SW * 4, win->RPort, x, y, w, h, RECTFMT_ARGB);
+        WritePixelArray(bb, x, y, SW * 4, win->RPort, x + gfx_ox, y + gfx_oy, w, h, RECTFMT_ARGB);
         return;
     }
     ri.Memory = bb;
     ri.BytesPerRow = SW * 4;
     ri.pad = 0;
     ri.RGBFormat = RGBFB_A8R8G8B8;
-    p96WritePixelArray(&ri, x, y, win->RPort, x, y, w, h);
+    p96WritePixelArray(&ri, x, y, win->RPort, x + gfx_ox, y + gfx_oy, w, h);
 }

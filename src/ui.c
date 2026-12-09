@@ -72,7 +72,8 @@ static const MenuItem m_edit[] = {
     { "Generative Fill...", "", CMD_GEN_FILL }, { "Generative Remove", "", CMD_GEN_REMOVE },
     { "AI Settings...", "", CMD_AI_SETTINGS }, { "AI API Key...", "", CMD_AI_KEY }, SEP,
     { "Free Transform", "Ctrl+T", CMD_FREE_TF }, SUB("Transform", m_transform), SEP,
-    { "Toolbar...", "", CMD_TOOLBAR }, { "Screen Mode...", "", CMD_SCREENMODE }, END };
+    { "Toolbar...", "", CMD_TOOLBAR }, { "Screen Mode...", "", CMD_SCREENMODE },
+    { "Window on Workbench", "", CMD_WINMODE }, END };
 static const MenuItem m_adjust[] = {
     { "Brightness/Contrast...", "", CMD_ADJ_BRICON },
     { "Levels...", "Ctrl+L", CMD_ADJ_LEVELS },
@@ -637,7 +638,7 @@ static void brush_popup(void)
         while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
                 if (mx < bp_x0 || mx >= bp_x0 + bp_w || my < bp_y0 || my >= bp_y0 + bp_h) {
@@ -1396,11 +1397,12 @@ void ui_hover_hide(void)
 
 /* ---- Einstellungen (ENV:/ENVARC:AmiPixelShop.prefs, Zeilen key=value) ---- */
 ULONG pref_mode = 0xFFFFFFFF;           /* Bildschirmmodus (INVALID_ID = fragen) */
+BOOL pref_winmode;                      /* Fenster auf der Workbench statt eigenem Bildschirm */
 
 /* nur den Bildschirmmodus lesen (vor dem Oeffnen des Bildschirms) */
 ULONG ui_prefs_mode(void)
 {
-    char buf[512], *p;
+    char buf[2048], *p;
     BPTR fh;
     LONG n;
     ULONG v = 0;
@@ -1411,7 +1413,9 @@ ULONG ui_prefs_mode(void)
     if (n <= 0)
         return pref_mode;
     buf[n] = 0;
-    if ((p = strstr(buf, "mode=0x"))) {
+    pref_winmode = strstr(buf, "winmode=1") != NULL;
+    if ((p = strstr(buf, "\nmode=0x"))) {
+        p++;
         for (p += 7; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F'); p++)
             v = v * 16 + (*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10);
         pref_mode = v;
@@ -1656,6 +1660,7 @@ void ui_prefs_save(void)
     strcat(buf, "\n");
     if (pref_mode != 0xFFFFFFFF)
         sprintf(buf + strlen(buf), "mode=0x%08lx\n", (unsigned long)pref_mode);
+    sprintf(buf + strlen(buf), "winmode=%ld\n", (long)pref_winmode);
     sprintf(buf + strlen(buf), "autosel=%ld\nautogroup=%ld\ntaskbar=%ld\n", (long)move_autosel,
             (long)move_autogroup, (long)ai_taskbar);
     sprintf(buf + strlen(buf), "aifill=%ld\naifast=%ld\naivar=%ld\n", (long)ai_fill_model,
@@ -3042,7 +3047,7 @@ static void drop_draw(Drop *d)
             if (i == d->hover && en)
                 fill(d->x + 1, y, d->w - 2, 22, COL_ACCENT);
             text(d->x + 22, y + 2, it->label, c);
-            if ((it->cmd == CMD_TASKBAR && ai_taskbar) || (it->cmd == CMD_UPD_AUTO && upd_auto) ||
+            if ((it->cmd == CMD_TASKBAR && ai_taskbar) || (it->cmd == CMD_UPD_AUTO && upd_auto) || (it->cmd == CMD_WINMODE && gfx_inwin) ||
                 (it->cmd == CMD_RULERS && rulers_on) || (it->cmd == CMD_QUICKMASK && doc && doc->qmask) || (it->cmd == CMD_GUIDES_SHOW && guides_show) ||
                 (it->cmd == CMD_GUIDES_SNAP && guides_snap) || (it->cmd == CMD_GUIDES_LOCK && guides_lock)) {   /* Haekchen */
                 uicon(d->x + 5, y + 5, UI_CHECK, c);
@@ -4185,7 +4190,7 @@ BOOL dialog_run(const char *title, DlgSlider *ds, LONG n, void (*preview)(void))
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             ReplyMsg((struct Message *)im);
             switch (class) {
             case IDCMP_MOUSEBUTTONS:
@@ -4385,7 +4390,7 @@ BOOL size_dialog(const char *title, LONG *w, LONG *h, LONG ow, LONG oh, BOOL *lo
         while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
                 if (mx >= sd_fx && mx < sd_fx + 90 && my >= fy && my < fy + 22)
@@ -4656,7 +4661,7 @@ BOOL ui_color_picker(const char *title, ULONG *color)
         while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY, i;
+            LONG mx = IM_X(im), my = IM_Y(im), i;
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
                 if (mx >= cp_fx && mx < cp_fx + CP_N && my >= cp_fy && my < cp_fy + CP_N)
@@ -4965,7 +4970,7 @@ BOOL levels_dialog(LONG *v, LONG (*ch)[5], void (*preview)(void))
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             ReplyMsg((struct Message *)im);
 
             if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
@@ -5136,7 +5141,7 @@ BOOL curves_dialog(void (*preview)(void))
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             Curve *c = &curves[cd_ch];
             LONG gx = mx - cd_gx, gy = 255 - (my - cd_gy);
             ReplyMsg((struct Message *)im);
@@ -5307,7 +5312,7 @@ LONG ui_popup(LONG x0, LONG y0, const char **items, LONG n, LONG cur)
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY, it;
+            LONG mx = IM_X(im), my = IM_Y(im), it;
             ReplyMsg((struct Message *)im);
             switch (class) {
             case IDCMP_MOUSEMOVE:
@@ -5382,7 +5387,7 @@ BOOL ui_edit_text(LONG x, LONG y, LONG w, char *buf, LONG max)
         while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code, qual = im->Qualifier;
-            LONG mx = im->MouseX, my = im->MouseY;
+            LONG mx = IM_X(im), my = IM_Y(im);
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
                 if (mx < x || mx >= x + w || my < y || my >= y + h)
@@ -5632,7 +5637,7 @@ BOOL ui_new_document(NewDocSpec *s)
         while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
             ULONG class = im->Class;
             UWORD code = im->Code;
-            LONG mx = im->MouseX, my = im->MouseY, i, px = nd_px, y = nd_y0 + 84;
+            LONG mx = IM_X(im), my = IM_Y(im), i, px = nd_px, y = nd_y0 + 84;
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_RAWKEY) {
                 if (code == 0x44 || code == 0x43)

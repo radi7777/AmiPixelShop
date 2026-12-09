@@ -254,6 +254,12 @@ extern LONG SW, SH;
 extern ULONG *bb;
 extern struct Screen *scr;
 extern struct Window *win;
+extern BOOL gfx_inwin;                  /* Fenster auf der Workbench */
+extern LONG gfx_ox, gfx_oy;             /* Innenbereich im Fenster (Rahmen) */
+LONG im_x(LONG x);
+LONG im_y(LONG y);
+#define IM_X(im) im_x((im)->MouseX)
+#define IM_Y(im) im_y((im)->MouseY)
 
 void gfx_clip(LONG x0, LONG y0, LONG x1, LONG y1);
 void gfx_noclip(void);
@@ -728,6 +734,7 @@ BOOL ui_color_picker(const char *title, ULONG *color);
 void ui_prefs_load(void);
 ULONG ui_prefs_mode(void);
 extern ULONG pref_mode;
+extern BOOL pref_winmode;
 void ui_prefs_save(void);
 void ui_toolbar_dialog(void);
 void ui_hover(LONG x, LONG y);
@@ -837,6 +844,7 @@ enum {
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
     CMD_QUICKMASK, CMD_TF_SELECTION,
     CMD_DEFINE_PATTERN, CMD_RULER_STRAIGHTEN,
+    CMD_WINMODE,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
