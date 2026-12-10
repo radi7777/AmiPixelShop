@@ -2086,6 +2086,11 @@ void do_command(LONG c)
                        map[c - CMD_NADJ_BRICON] == CMD_ADJ_CURVES ? adj_preview : NULL);
         after_edit();
         break; }
+    case CMD_FILL_SOLID: case CMD_FILL_GRAD:
+        finish_interaction();
+        doc_new_adjust(c, adj_preview);
+        after_edit();
+        break;
     case CMD_NADJ_EXPOSURE: case CMD_NADJ_VIBRANCE: case CMD_NADJ_COLORBAL: case CMD_NADJ_BW:
     case CMD_NADJ_PHOTOFLT: case CMD_NADJ_CHMIX: case CMD_NADJ_GRADMAP: case CMD_NADJ_SELCOLOR: {
         /* neue Korrekturebenen; mit eigenem Fenster gleich den Dialog zeigen */

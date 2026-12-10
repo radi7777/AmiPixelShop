@@ -783,6 +783,30 @@ static UBYTE *clip_alpha(LONG base, LONG idx)
 }
 
 /* Korrekturebene: wirkt auf das bisherige Komposit (vormultipliziert) */
+/* Fuellebene: Kachel erzeugen, Maske und Schnittmaske anwenden, wie eine Pixelebene einmischen */
+static void comp_fill(ULONG *dst, LONG ds, Layer *ly, LONG idx, LONG vw, LONG vh, LONG *state,
+                      const UBYTE *ca, ULONG *mtmp)
+{
+    static Tile ft;
+    const ULONG *src;
+    LONG op = (ly->opacity * ly->fill + 127) / 255, k;
+    if (!op)
+        return;
+    fill_layer_px(ly->adj, ft.px, (idx % doc->tw) << TILE_SHIFT, (idx / doc->tw) << TILE_SHIFT);
+    ft.flag = TF_OPAQUE;
+    src = masked_px(ly, idx, &ft, mtmp);
+    if (ca) {
+        if (src != mtmp)
+            CopyMem((APTR)src, mtmp, TILE_PIX * 4);
+        for (k = 0; k < TILE_PIX; k++) {
+            ULONG p = mtmp[k], a = ((p >> 24) * ca[k] * 257 + 0x8080) >> 16;
+            mtmp[k] = (a << 24) | (p & 0xFFFFFF);
+        }
+        src = mtmp;
+    }
+    comp_tile(dst, ds, src, src == ft.px ? TF_OPAQUE : TF_MIX, op, ly->mode, vw, vh, state);
+}
+
 static void comp_adjust(ULONG *dst, LONG ds, Layer *ly, LONG idx, LONG vw, LONG vh, LONG state,
                         const UBYTE *ca)
 {
@@ -946,7 +970,10 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
                 if (!bl->visible || !(ca = clip_alpha(bi, idx)))
                     continue;
                 if (ly->kind == LK_ADJUST) {
-                    comp_adjust(dst, ds, ly, idx, vw, vh, *state, ca);
+                    if (ly->adj && adjust_is_fill(ly->adj->cmd))
+                        comp_fill(dst, ds, ly, idx, vw, vh, state, ca, mtmp);
+                    else
+                        comp_adjust(dst, ds, ly, idx, vw, vh, *state, ca);
                     continue;
                 }
                 if (!ct || ct->flag == TF_EMPTY || !ly->fill)
@@ -963,7 +990,10 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
             }
         }
         if (ly->kind == LK_ADJUST) {
-            comp_adjust(dst, ds, ly, idx, vw, vh, *state, NULL);
+            if (ly->adj && adjust_is_fill(ly->adj->cmd))
+                comp_fill(dst, ds, ly, idx, vw, vh, state, NULL, mtmp);
+            else
+                comp_adjust(dst, ds, ly, idx, vw, vh, *state, NULL);
             continue;
         }
         t = ly->tiles[idx];
@@ -2213,6 +2243,12 @@ static Layer *new_adjust_layer(LONG cmd)
         return NULL;
     }
     adjust_defaults(l->adj, cmd);
+    if (cmd == CMD_FILL_SOLID || cmd == CMD_FILL_GRAD) {
+        /* wie Photoshop: Vordergrundfarbe bzw. Vorder- -> Hintergrundfarbe */
+        l->adj->v[0] = fg_color & 0xFFFFFF;
+        if (cmd == CMD_FILL_GRAD)
+            l->adj->v[1] = bg_color & 0xFFFFFF;
+    }
     /* Maske: alles zeigen (keine Kacheln) bzw. die Auswahl */
     for (i = 0; i < nt && doc->hassel; i++) {
         Tile *t = tile_new_gray(255);
@@ -2242,7 +2278,7 @@ BOOL doc_new_adjust(LONG cmd, void (*preview)(void))
     UndoRec *u;
     if (doc->nlayers >= MAX_LAYERS || !(l = new_adjust_layer(cmd)))
         return FALSE;
-    u = undo_begin_struct("New Adjustment Layer");
+    u = undo_begin_struct(adjust_is_fill(cmd) ? "New Fill Layer" : "New Adjustment Layer");
     l->depth = doc->layers[doc->active]->depth;
     insert_layer(doc->active + 1, l);
     doc->active++;

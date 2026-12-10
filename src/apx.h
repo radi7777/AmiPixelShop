@@ -591,6 +591,8 @@ LONG doc_layer_at(LONG x, LONG y, BOOL group);
 extern LONG move_autosel, move_autogroup;
 void doc_delete_picked(void);
 BOOL doc_delete_hidden(void);
+BOOL adjust_is_fill(LONG cmd);          /* Fuellebene (Solid Color, Gradient) */
+void fill_layer_px(const AdjInfo *a, ULONG *p, LONG ox, LONG oy);   /* eine Kachel erzeugen */
 
 /* zuletzt geoeffnete Dateien (File > Open Recent), ENV(ARC):AmiPixelShop/recent */
 #define RECENT_MAX 10
@@ -869,6 +871,7 @@ enum {
     CMD_SAVE_COPY, CMD_CLOSE_OTHERS, CMD_RECENT_CLEAR,
     CMD_RECENT0, CMD_RECENT_LAST = CMD_RECENT0 + 9,     /* File > Open Recent */
     CMD_TF_AGAIN, CMD_TF_SCALE, CMD_TF_ROTATE, CMD_TF_SKEW,
+    CMD_FILL_SOLID, CMD_FILL_GRAD,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

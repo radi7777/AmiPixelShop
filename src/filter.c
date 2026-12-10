@@ -1409,6 +1409,61 @@ static void run_gradmap(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG o
     }
 }
 
+/* --- Fuellebenen: erzeugen Pixel statt sie zu veraendern (ox, oy: Lage im Dokument) --- */
+static void run_fillsolid(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG c = 0xFF000000 | ((ULONG)v[0] & 0xFFFFFF);
+    LONG i, n = w * h;
+    for (i = 0; i < n; i++)
+        p[i] = c;
+}
+
+/* Verlauf ueber die ganze Arbeitsflaeche: v 0 Farbe 1, 1 Farbe 2, 2 Winkel, 3 Skalierung %,
+ * 4 radial, 5 umgekehrt. Linear in 16.16 Festkomma, radial mit schrittweiser Wurzel */
+static void run_fillgrad(ULONG *p, LONG w, LONG h, const LONG *v, LONG ox, LONG oy)
+{
+    ULONG lut[256], c0 = v[5] ? (ULONG)v[1] : (ULONG)v[0], c1 = v[5] ? (ULONG)v[0] : (ULONG)v[1];
+    LONG i, x, y, sc = v[3] < 10 ? 10 : v[3];
+    float cx = doc->w * 0.5f, cy = doc->h * 0.5f;
+    for (i = 0; i < 256; i++)
+        lut[i] = 0xFF000000 | (lerp_px(c0 & 0xFFFFFF, c1 & 0xFFFFFF, i) & 0xFFFFFF);
+    if (v[4]) {
+        /* radial: t = Abstand / Radius (halbe Diagonale * Skalierung) */
+        float rad = sqrtf(cx * cx + cy * cy) * sc / 100.0f;
+        LONG k = (LONG)(255.0f * 256.0f / (rad < 1.0f ? 1.0f : rad));     /* 8.8: r * k bleibt 32 bit */
+        for (y = 0; y < h; y++) {
+            LONG dy = oy + y - (LONG)cy, r = 0;
+            ULONG *d = p + y * w;
+            for (x = 0; x < w; x++) {
+                LONG dx = ox + x - (LONG)cx, t;
+                ULONG d2 = (ULONG)(dx * dx + dy * dy);
+                while ((ULONG)((r + 1) * (r + 1)) <= d2)
+                    r++;
+                while (r > 0 && (ULONG)(r * r) > d2)
+                    r--;
+                t = (r * k) >> 8;
+                d[x] = lut[t > 255 ? 255 : t];
+            }
+        }
+        return;
+    }
+    {
+        float a = v[2] * 3.14159265f / 180.0f, ca = cosf(a), sa = -sinf(a);  /* 0 Grad: links -> rechts */
+        float half = (fabsf(ca) * doc->w + fabsf(sa) * doc->h) * 0.5f * sc / 100.0f;
+        float f = 255.0f / (2.0f * (half < 1.0f ? 1.0f : half));
+        LONG fx = (LONG)(ca * f * 65536.0f);
+        for (y = 0; y < h; y++) {
+            float t0 = ((ox - cx) * ca + (oy + y - cy) * sa) * f + 127.5f;
+            LONG t = (LONG)(t0 * 65536.0f);
+            ULONG *d = p + y * w;
+            for (x = 0; x < w; x++, t += fx) {
+                LONG q = t >> 16;
+                d[x] = lut[q < 0 ? 0 : q > 255 ? 255 : q];
+            }
+        }
+    }
+}
+
 /* --- Shadows/Highlights: weiche Helligkeit der Umgebung (Radius) bestimmt, wie
  * stark Tiefen aufgehellt bzw. Lichter abgedunkelt werden.
  * Werte: 1 Tiefen %, 2 Tiefen-Tonbreite %, 4 Lichter %, 5 Lichter-Tonbreite %, 6 Radius --- */
@@ -2354,6 +2409,11 @@ static Filter filters[] = {
         { "Blue:", 0, -200, 200, "%", 1 }, { "Constant:", 0, -200, 200, "%", 1 },
         SCK("Monochrome (uses Red Output)") },
       { 0, 100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 100, 0, 0 }, FALSE, NULL, run_chmix, NULL },
+    { CMD_FILL_SOLID, "Solid Color", 1, { SCO("Color:") }, { 0x000000 }, FALSE, NULL, run_fillsolid, NULL },
+    { CMD_FILL_GRAD, "Gradient Fill", 6,
+      { SCO("Color 1:"), SCO("Color 2:"), { "Angle:", 0, -180, 180, "\xc2\xb0", 1 },
+        { "Scale:", 0, 10, 150, "%", 1 }, SCK("Radial"), SCK("Reverse") },
+      { 0x000000, 0xFFFFFF, 0, 100, 0, 0 }, FALSE, NULL, run_fillgrad, NULL },
     { CMD_ADJ_GRADMAP, "Gradient Map", 3,
       { SCO("Shadows:"), SCO("Highlights:"), SCK("Reverse") },
       { 0x000000, 0xFFFFFF, 0 }, FALSE, NULL, run_gradmap, NULL },
@@ -2566,7 +2626,23 @@ BOOL cmd_is_adjust(LONG cmd)
 static BOOL adj_layer_ok(LONG cmd)
 {
     return (cmd >= CMD_ADJ_BRICON && cmd <= CMD_ADJ_CURVES) ||
-           (cmd >= CMD_ADJ_EXPOSURE && cmd <= CMD_ADJ_SELCOLOR);
+           (cmd >= CMD_ADJ_EXPOSURE && cmd <= CMD_ADJ_SELCOLOR) || adjust_is_fill(cmd);
+}
+
+BOOL adjust_is_fill(LONG cmd)
+{
+    return cmd == CMD_FILL_SOLID || cmd == CMD_FILL_GRAD;
+}
+
+void fill_layer_px(const AdjInfo *a, ULONG *p, LONG ox, LONG oy)
+{
+    Filter *f = adj_filter(a->cmd);
+    LONG vv[ADJ_NV];
+    if (!f || !adjust_is_fill(a->cmd))
+        return;
+    memcpy(vv, a->v, sizeof(a->v));
+    memcpy(vv + 6, a->x, sizeof(a->x));
+    f->run(p, TILE_SIZE, TILE_SIZE, vv, ox, oy);
 }
 
 static LONG *adj_val(AdjInfo *a, LONG i)

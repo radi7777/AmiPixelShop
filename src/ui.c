@@ -141,11 +141,14 @@ static const MenuItem m_arrange[] = {
 static const MenuItem m_ldel[] = {
     { "Layer", "", CMD_LAYER_DEL }, { "Hidden Layers", "", CMD_LAYER_DEL_HIDDEN }, END };
 static const MenuItem m_lraster[] = { { "Type", "", CMD_RASTERIZE }, END };
+static const MenuItem m_nfill[] = {
+    { "Solid Color...", "", CMD_FILL_SOLID }, { "Gradient...", "", CMD_FILL_GRAD }, END };
 static const MenuItem m_layer[] = {
     SUB("New", m_lnew), { "Duplicate Layer", "", CMD_LAYER_DUP },
     SUB("Delete", m_ldel), SEP,
     { "Rename Layer...", "", CMD_LAYER_RENAME }, SUB("Layer Style", m_lstyle), SEP,
-    SUB("New Adjustment Layer", m_nadj), { "Layer Content Options...", "", CMD_ADJ_EDIT }, SEP,
+    SUB("New Fill Layer", m_nfill), SUB("New Adjustment Layer", m_nadj),
+    { "Layer Content Options...", "", CMD_ADJ_EDIT }, SEP,
     SUB("Layer Mask", m_lmask), { "Remove Background", "", CMD_REMOVE_BG },
     SUB("Rasterize", m_lraster), SEP,
     { "Create/Release Clipping Mask", "Alt+Ctrl+G", CMD_CLIP_TOGGLE }, SEP,
