@@ -171,6 +171,52 @@ void perf_run(void)
     move_end();
     out("Ebene ziehen Ende", now_us() - t, 1);
 
+    /* dasselbe mit Ebenenmaske (Kreis schwarz, Rest weiss) */
+    doc->active = 1;
+    doc_mask_add(MASK_REVEAL_ALL);
+    doc->edit_mask = FALSE;
+    if (l1->mask) {
+        LONG tx, ty, x, y;
+        for (ty = 0; ty < doc->th; ty++)
+            for (tx = 0; tx < doc->tw; tx++)
+                for (y = 0; y < TILE_SIZE; y++)
+                    for (x = 0; x < TILE_SIZE; x++) {
+                        LONG gx = (tx << TILE_SHIFT) + x - 700, gy = (ty << TILE_SHIFT) + y - 500;
+                        if (gx * gx + gy * gy < 250 * 250) {
+                            Tile *m = l1->mask[ty * doc->tw + tx];
+                            if (!m && !(m = l1->mask[ty * doc->tw + tx] = tile_new_gray(255)))
+                                continue;
+                            m->px[(y << TILE_SHIFT) | x] = 0xFF000000;
+                        }
+                    }
+        doc_mark_all_dirty();
+        doc_process_dirty();
+        t = now_us();
+        move_begin();
+        out("  Ziehen mit Maske Start", now_us() - t, 1);
+        {
+            ULONG tu = 0, tc = 0, td = 0, t0;
+            for (i = 1; i <= 10; i++) {
+                t0 = now_us();
+                move_update(i * 7, i * 4);
+                tu += now_us() - t0;
+                t0 = now_us();
+                doc_process_dirty();
+                tc += now_us() - t0;
+                t0 = now_us();
+                view_flush();
+                td += now_us() - t0;
+            }
+            out("  Ziehen mit Maske: Neuaufbau", tu, 10);
+            out("  Ziehen mit Maske: Komposit", tc, 10);
+            out("  Ziehen mit Maske: Anzeige", td, 10);
+            out("Ebene mit Maske ziehen (gesamt)", tu + tc + td, 10);
+        }
+        t = now_us();
+        move_end();
+        out("Ebene mit Maske ziehen Ende", now_us() - t, 1);
+    }
+
     doc->active = 0;
     out("Filter Invert (Hintergrund)", filter_perf(CMD_ADJ_INVERT), 1);
     out("Filter Gaussian Blur 2px", filter_perf(CMD_FLT_GAUSS), 1);
@@ -441,4 +487,70 @@ void layer_test(const char *outdir)
     undo_clear();
     doc_free(doc);
     doc = NULL;
+}
+
+/* "AmiPixelShop MOVEPERF datei": jede Pixelebene 10 Schritte ziehen, Zeiten nach RAM:perf.txt */
+LONG move_only = -1;
+
+void move_perf(void)
+{
+    LONG k, i;
+    char buf[160];
+    pf = Open("RAM:perf.txt", MODE_NEWFILE);
+    doc_mark_all_dirty();
+    doc_process_dirty();
+    view_flush();
+    for (k = doc->nlayers - 1; k >= 0; k--) {
+        Layer *l = doc->layers[k];
+        ULONG tb, tu = 0, tc = 0, td = 0, te, t0;
+        char cb[4];
+        if (l->kind != LK_PIXEL || !l->visible || (move_only >= 0 && k != move_only))
+            continue;
+        doc->active = k;
+        doc->edit_mask = FALSE;
+        t0 = now_us();
+        move_begin();
+        tb = now_us() - t0;
+        {
+            extern ULONG mv_t[4];
+            sprintf(buf, "   start: before %ld, below-cache %ld, mask snapshot %ld, preview %ld ms\n",
+                    (long)((mv_t[0] - t0) / 1000), (long)((mv_t[1] - mv_t[0]) / 1000),
+                    (long)((mv_t[2] - mv_t[1]) / 1000), (long)((mv_t[3] - mv_t[2]) / 1000));
+            if (pf)
+                Write(pf, buf, strlen(buf));
+        }
+        for (i = 1; i <= 10; i++) {
+            t0 = now_us();
+            move_update(i * 7, i * 4);
+            tu += now_us() - t0;
+            t0 = now_us();
+            doc_process_dirty();
+            tc += now_us() - t0;
+            t0 = now_us();
+            view_flush();
+            td += now_us() - t0;
+        }
+        cb[0] = doc->bcache ? 'b' : '-';
+        cb[1] = doc->acache ? 'a' : '-';
+        cb[2] = 0;
+        t0 = now_us();
+        move_end();
+        te = now_us() - t0;
+        {
+            char fn[40], err[80];
+            doc_process_dirty();
+            sprintf(fn, "RAM:mv%ld.png", (long)k);
+            file_save(doc, fn, err);
+        }
+        sprintf(buf, "%2ld %-24.24s %s %s start %4ld  step: shift %4ld comp %4ld view %3ld = %4ld  end %4ld ms\n",
+                (long)k, l->name, l->mask ? "M" : " ", cb, (long)(tb / 1000), (long)(tu / 10000), (long)(tc / 10000),
+                (long)(td / 10000), (long)((tu + tc + td) / 10000), (long)(te / 1000));
+        if (pf)
+            Write(pf, buf, strlen(buf));
+        undo_step();
+        doc_process_dirty();
+    }
+    if (pf)
+        Close(pf);
+    pf = 0;
 }

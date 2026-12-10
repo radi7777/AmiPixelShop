@@ -3794,6 +3794,17 @@ static int app_main(int argc, char **argv)
     if (loadpath && !strcasecmp(loadpath, "BLITTEST")) {
         blit_test();
         quit = TRUE;
+    } else if (loadpath && !strcasecmp(loadpath, "MOVEPERF") && nfiles >= 2) {
+        extern void move_perf(void);
+        extern BOOL move_nopv;
+        extern LONG move_only;
+        move_nopv = nfiles >= 3 && !strcasecmp(argv[3], "NOPV");
+        if (nfiles >= 3 && (argv[3][0] == 'L' || argv[3][0] == 'l'))
+            move_only = atoi(argv[3] + 1);
+        open_file(argv[2]);
+        if (doc)
+            move_perf();
+        quit = TRUE;
     } else if (loadpath && !strcasecmp(loadpath, "PERF")) {
         extern void perf_run(void);
         perf_run();

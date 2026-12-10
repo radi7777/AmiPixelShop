@@ -170,6 +170,17 @@ static UBYTE mm_def;            /* Wert fuer neu aufgedeckte Bereiche */
 static BOOL mm_moved, mm_only;
 static LONG mm_dx, mm_dy;
 static Ovf *mm_ovf;             /* Masken-Ueberhang vor dem Verschieben */
+static WORD *mm_suni;           /* je Kachel des Schnappschusses: einheitlicher Wert, -1 = gemischt */
+static WORD *mm_cuni;           /* je Kachel der Maske jetzt: einheitlicher Wert, -1 = gemischt */
+
+/* Vorschau beim Ziehen einer Ebene mit verknuepfter Maske: Pixel einmal mit der Maske
+ * verrechnet, Maske solange aus. Gezogen wird dann nur noch eine Ebene, deren
+ * ausgeblendete Teile leer sind; die Maske wird erst am Ende einmal verschoben. */
+static BOOL pv_on;
+static Tile **pv_real;          /* echte Originale (mv_orig zeigt waehrend der Vorschau auf die verrechneten) */
+static Ovf *pv_real_ovf, *pv_ovf;
+static UBYTE pv_mask_on;
+static Tile *pv_pool;           /* alle verrechneten Kacheln in einem Block (schneller als einzeln) */
 
 /* Maske vor dem Verschieben an (x, y): innen Schnappschuss, aussen Ueberhang;
  * 0 = nichts bekannt */
@@ -201,17 +212,50 @@ static void mm_begin(Layer *l)
         mm_orig = NULL;
         return;
     }
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++) {
-            const Tile *t = mask_tile(l, (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT));
-            UBYTE v = t ? (UBYTE)t->px[((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)] : 255;
-            mm_snap[y * w + x] = v;
-            if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {
-                cnt++;
-                white += v >= 128;
+    /* Schnappschuss kachelweise; dabei je Kachel feststellen, ob sie einheitlich ist */
+    mm_suni = AllocVec(n * sizeof(WORD) * 2, MEMF_ANY);
+    mm_cuni = mm_suni ? mm_suni + n : NULL;
+    {
+        LONG tx, ty;
+        for (ty = 0; ty < doc->th; ty++)
+            for (tx = 0; tx < doc->tw; tx++) {
+                LONG idx = ty * doc->tw + tx, x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
+                LONG vw = w - x0 < TILE_SIZE ? w - x0 : TILE_SIZE, vh = h - y0 < TILE_SIZE ? h - y0 : TILE_SIZE;
+                const Tile *t = mask_tile(l, idx);
+                WORD u;
+                if (!t) {
+                    u = 255;
+                    for (y = 0; y < vh; y++)
+                        memset(mm_snap + (y0 + y) * w + x0, 255, vw);
+                } else {
+                    UBYTE v0 = (UBYTE)t->px[0];
+                    ULONG diff = 0;
+                    for (y = 0; y < vh; y++) {
+                        UBYTE *d = mm_snap + (y0 + y) * w + x0;
+                        const ULONG *sp = t->px + (y << TILE_SHIFT);
+                        for (x = 0; x < vw; x++) {
+                            UBYTE v = (UBYTE)sp[x];
+                            d[x] = v;
+                            diff |= v ^ v0;
+                        }
+                    }
+                    u = diff ? -1 : v0;
+                }
+                if (mm_suni)
+                    mm_suni[idx] = u;
             }
-        }
-    /* aussen gilt, was am Rand ueberwiegt (Photoshop: Maske laeuft weiter) */
+        if (mm_suni)
+            CopyMem(mm_suni, mm_cuni, n * sizeof(WORD));
+    }
+    /* Rand zaehlen: aussen gilt, was am Rand ueberwiegt (Photoshop: Maske laeuft weiter) */
+    for (x = 0; x < w; x++) {
+        white += (mm_snap[x] >= 128) + (mm_snap[(h - 1) * w + x] >= 128);
+        cnt += 2;
+    }
+    for (y = 1; y < h - 1; y++) {
+        white += (mm_snap[y * w] >= 128) + (mm_snap[y * w + w - 1] >= 128);
+        cnt += 2;
+    }
     mm_def = white * 2 >= cnt ? 255 : 0;
     CopyMem(l->mask, mm_orig, n * sizeof(Tile *));
     mm_ovf = l->movf;
@@ -219,26 +263,88 @@ static void mm_begin(Layer *l)
     mm_layer = l;
 }
 
+/* Quellbereich (Schnappschuss + aussen) einheitlich? Wert oder -1 */
+static LONG mm_uniform(LONG sx, LONG sy, LONG vw, LONG vh)
+{
+    LONG w = doc->w, h = doc->h, tx0, ty0, tx1, ty1, tx, ty, v = -2;
+    if (!mm_suni)
+        return -1;
+    if (sx < 0 || sy < 0 || sx + vw > w || sy + vh > h) {
+        if (mm_ovf)
+            return -1;
+        v = mm_def;             /* aussen: Grundwert */
+        if (sx >= w || sy >= h || sx + vw <= 0 || sy + vh <= 0)
+            return v;
+    }
+    tx0 = (sx < 0 ? 0 : sx) >> TILE_SHIFT;
+    ty0 = (sy < 0 ? 0 : sy) >> TILE_SHIFT;
+    tx1 = (sx + vw > w ? w - 1 : sx + vw - 1) >> TILE_SHIFT;
+    ty1 = (sy + vh > h ? h - 1 : sy + vh - 1) >> TILE_SHIFT;
+    for (ty = ty0; ty <= ty1; ty++)
+        for (tx = tx0; tx <= tx1; tx++) {
+            LONG u = mm_suni[ty * doc->tw + tx];
+            if (u < 0 || (v != -2 && u != v))
+                return -1;
+            v = u;
+        }
+    return v;
+}
+
 static void mm_shift(LONG dx, LONG dy)
 {
     LONG w = doc->w, h = doc->h, tx, ty, x, y;
+    ULONG mdef = 0;
     Layer *l = mm_layer;
     if (!l)
         return;
+    mdef = l->mask_black ? 0 : 255;
     for (ty = 0; ty < doc->th; ty++)
         for (tx = 0; tx < doc->tw; tx++) {
-            LONG idx = ty * doc->tw + tx;
+            LONG idx = ty * doc->tw + tx, x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
+            LONG vw = w - x0 < TILE_SIZE ? w - x0 : TILE_SIZE, vh = h - y0 < TILE_SIZE ? h - y0 : TILE_SIZE;
+            LONG uv = mm_uniform(x0 - dx, y0 - dy, vw, vh);
             Tile *t = l->mask[idx];
-            if (!mm_moved || t == mm_orig[idx]) {
+            BOOL own = mm_moved && t && t != mm_orig[idx];
+            if (uv >= 0) {
+                /* einheitlich: nur anfassen, wenn die Kachel jetzt anders aussieht */
+                if (mm_cuni[idx] == uv)
+                    continue;
+                mm_cuni[idx] = (WORD)uv;
+                if ((ULONG)uv == mdef) {
+                    if (own)
+                        FreeVec(t);
+                    l->mask[idx] = NULL;    /* fehlende Kachel = Grundwert */
+                } else {
+                    ULONG p = 0xFF000000 | ((ULONG)uv * 0x010101), k;
+                    if (!own) {
+                        if (!(t = tile_new()))
+                            continue;
+                        l->mask[idx] = t;
+                    }
+                    for (k = 0; k < TILE_PIX; k++)
+                        t->px[k] = p;
+                }
+                doc_mark_dirty(tx, ty);
+                continue;
+            }
+            if (mm_cuni)
+                mm_cuni[idx] = -1;
+            if (!own) {
                 if (!(t = tile_new()))
                     continue;
                 l->mask[idx] = t;
             }
             for (y = 0; y < TILE_SIZE; y++) {
-                LONG sy = (ty << TILE_SHIFT) + y - dy;
+                LONG sy = y0 + y - dy, sx0 = x0 - dx;
                 ULONG *o = t->px + (y << TILE_SHIFT);
+                if (sy >= 0 && sy < h && sx0 >= 0 && sx0 + TILE_SIZE <= w) {
+                    const UBYTE *r = mm_snap + sy * w + sx0;
+                    for (x = 0; x < TILE_SIZE; x++)
+                        o[x] = 0xFF000000 | ((ULONG)r[x] * 0x010101);
+                    continue;
+                }
                 for (x = 0; x < TILE_SIZE; x++) {
-                    LONG sx = (tx << TILE_SHIFT) + x - dx;
+                    LONG sx = sx0 + x;
                     ULONG v;
                     if (sx >= 0 && sy >= 0 && sx < w && sy < h)
                         v = mm_snap[sy * w + sx];
@@ -296,11 +402,113 @@ static void mm_end(BOOL chain)
     }
     if (mm_snap) FreeVec(mm_snap);
     if (mm_orig) FreeVec(mm_orig);
+    if (mm_suni) FreeVec(mm_suni);
     mm_snap = NULL;
     mm_orig = NULL;
+    mm_suni = mm_cuni = NULL;
     mm_layer = NULL;
     mm_ovf = NULL;
     mm_moved = FALSE;
+}
+
+static void layer_shift(LONG dx, LONG dy);
+
+static ULONG pv_ovf_get(LONG x, LONG y)
+{
+    ULONG p = ovf_get(pv_real_ovf, x, y), g = mm_src(x, y);
+    g = g ? (g & 0xFF) : mm_def;
+    return (((((p >> 24) * g * 257 + 0x8080) >> 16)) << 24) | (p & 0xFFFFFF);
+}
+
+/* Vorschau einrichten (nach mm_begin, Originale in mv_orig); FALSE = geht nicht, normal weiter */
+BOOL move_nopv;
+ULONG mv_t[4];                  /* Messung (MOVEPERF) */                 /* Test (MOVEPERF ... NOPV): Vorschau aus */
+
+static BOOL pv_begin(void)
+{
+    LONG i, n = ntiles(), cnt = 0, used = 0;
+    Tile **mo;
+    Layer *l = mv_layer;
+    if (move_nopv || !mm_layer || mm_layer != l || !l->mask_on || fx_active(l->fx))
+        return FALSE;
+    for (i = 0; i < n; i++)
+        if (mv_orig[i] && mv_orig[i]->flag != TF_EMPTY && !(mm_suni && mm_suni[i] == 0))
+            cnt++;
+    if (!(mo = AllocVec(n * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
+        return FALSE;
+    if (cnt && !(pv_pool = AllocVec(cnt * sizeof(Tile), MEMF_ANY))) {
+        FreeVec(mo);
+        return FALSE;
+    }
+    for (i = 0; i < n; i++) {
+        Tile *t = mv_orig[i], *c;
+        LONG tx = i % doc->tw, ty = i / doc->tw, x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT, x, y;
+        LONG vw = doc->w - x0 < TILE_SIZE ? doc->w - x0 : TILE_SIZE, vh = doc->h - y0 < TILE_SIZE ? doc->h - y0 : TILE_SIZE;
+        if (!t || t->flag == TF_EMPTY)
+            continue;
+        if (mm_suni && mm_suni[i] == 0)
+            continue;           /* ganz ausgeblendet: leer */
+        c = &pv_pool[used];
+        if (!mm_suni || mm_suni[i] != 255) {
+            const ULONG *sp = t->px;
+            for (y = 0; y < vh; y++) {
+                const UBYTE *g = mm_snap + (y0 + y) * doc->w + x0;
+                const ULONG *q0 = sp + (y << TILE_SHIFT);
+                ULONG *q = c->px + (y << TILE_SHIFT);
+                for (x = 0; x < vw; x++) {
+                    ULONG p = q0[x], gv = g[x];
+                    q[x] = gv == 255 ? p : gv ? ((((p >> 24) * gv * 257 + 0x8080) >> 16) << 24) | (p & 0xFFFFFF) : 0;
+                }
+                for (; x < TILE_SIZE; x++)
+                    q[x] = 0;
+            }
+            for (y = vh; y < TILE_SIZE; y++)
+                memset(c->px + (y << TILE_SHIFT), 0, TILE_SIZE * 4);
+        } else
+            CopyMemQuick((APTR)t->px, c->px, sizeof(t->px));
+        tile_update_flag(doc, c, tx, ty);
+        if (c->flag == TF_EMPTY)
+            continue;
+        used++;
+        mo[i] = c;
+    }
+    pv_real_ovf = mv_ovf;
+    pv_ovf = NULL;
+    if (mv_ovf)
+        pv_ovf = ovf_build(mv_ovf->x, mv_ovf->y, mv_ovf->x + mv_ovf->w, mv_ovf->y + mv_ovf->h,
+                           doc->w, doc->h, pv_ovf_get);
+    pv_real = mv_orig;
+    mv_orig = mo;
+    mv_ovf = pv_ovf;
+    pv_mask_on = l->mask_on;
+    l->mask_on = 0;             /* sieht gleich aus: die Pixel tragen die Maske schon */
+    pv_on = TRUE;
+    return TRUE;
+}
+
+/* Vorschau beenden: echte Originale zurueck, Ebene und Maske einmal exakt verschieben */
+static void pv_end(void)
+{
+    if (!pv_on)
+        return;
+    FreeVec(mv_orig);           /* Kacheln liegen im Block */
+    if (pv_pool)
+        FreeVec(pv_pool);
+    pv_pool = NULL;
+    if (pv_ovf)
+        FreeVec(pv_ovf);
+    mv_orig = pv_real;
+    mv_ovf = pv_real_ovf;
+    pv_real = NULL;
+    pv_ovf = pv_real_ovf = NULL;
+    mv_layer->mask_on = pv_mask_on;
+    pv_on = FALSE;
+    if (mv_shifted) {
+        mv_first = FALSE;
+        layer_shift(cur_dx, cur_dy);
+        mm_shift(cur_dx, cur_dy);
+    }
+    doc_mark_all_dirty();
 }
 
 static void free_state(void)
@@ -446,9 +654,15 @@ gfail:
         }
     mv_active = TRUE;
     mv_hi = doc->active;
+    mv_t[0] = now_us();
     doc_cache_below(doc->active);
-    if (!mv_float && !mv_layer->mask_unlink)
+    mv_t[1] = now_us();
+    if (!mv_float && !mv_layer->mask_unlink) {
         mm_begin(mv_layer);
+        mv_t[2] = now_us();
+        pv_begin();
+        mv_t[3] = now_us();
+    }
 
     if (mv_float) {
         fx0 = doc->selx0; fy0 = doc->sely0;
@@ -566,8 +780,6 @@ static void move_selection_mask(LONG odx, LONG ody, LONG dx, LONG dy)
     sel_update_bounds();
 }
 
-static void layer_shift(LONG dx, LONG dy);
-
 void move_update(LONG dx, LONG dy)
 {
     if (!mv_active || (dx == cur_dx && dy == cur_dy))
@@ -578,7 +790,7 @@ void move_update(LONG dx, LONG dy)
         mm_shift(dx, dy);
         return;
     }
-    if (mm_layer)
+    if (mm_layer && !pv_on)
         mm_shift(dx, dy);
     if (mv_float) {
         LONG odx = cur_dx, ody = cur_dy;
@@ -693,6 +905,7 @@ void move_end(void)
         mv_active = FALSE;
         return;
     }
+    pv_end();
     if (mv_stolen && !mv_shifted) {
         mm_end(FALSE);          /* nicht bewegt: nichts zu tun */
         LONG k;
