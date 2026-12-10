@@ -437,6 +437,14 @@ static BOOL pv_begin(void)
     Layer *l = mv_layer;
     if (move_nopv || !mm_layer || mm_layer != l || !l->mask_on || fx_active(l->fx))
         return FALSE;
+    if (mm_suni && !mm_ovf) {
+        /* Maske ueberall weiss, wo Pixel sind: Vorschau braechte nichts, kostet nur */
+        for (i = 0; i < n; i++)
+            if (mv_orig[i] && mv_orig[i]->flag != TF_EMPTY && mm_suni[i] != 255)
+                break;
+        if (i == n)
+            return FALSE;
+    }
     for (i = 0; i < n; i++)
         if (mv_orig[i] && mv_orig[i]->flag != TF_EMPTY && !(mm_suni && mm_suni[i] == 0))
             cnt++;
