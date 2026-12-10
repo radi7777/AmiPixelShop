@@ -1574,7 +1574,11 @@ static void open_file(const char *path)
     }
     switch_doc(d);
     recent_add(path);
-    status_message("Loaded");
+    status_message(err[0] ? "Loaded the flattened image" : "Loaded");
+    if (err[0]) {
+        sprintf(msg, "%.250s:\n%s", FilePart((STRPTR)path), err);
+        request(msg, "OK");
+    }
 }
 
 /* Ginge beim Speichern als PNG/JPEG/IFF etwas verloren (Ebenen, Text, Masken, Stile ...)? */

@@ -1680,10 +1680,9 @@ Doc *file_load(const char *path, char *err)
         d = load_aps(path, err);
     else if (ext_is(path, ".psd") && ((d = load_psd(path, err)) || err[0])) {
         /* zu gross fuer alle Ebenen: wenigstens das zusammengesetzte Bild */
-        if (!d && strstr(err, "memory") && (d = load_stb(path))) {
-            err[0] = 0;
-            status_message("Not enough memory for all layers - opened the flattened image");
-        }
+        if (!d && strstr(err, "memory") && (d = load_stb(path)))
+            /* Hinweis bei Erfolg: err bleibt gesetzt, open_file zeigt ihn an */
+            strcpy(err, "Not enough memory for all layers:\nopened the flattened image (1 layer).");
     }
     else if (!(d = load_iff(path, err)) && !err[0] && !(d = load_tiff(path, err)) && !err[0] &&
              !(d = load_stb(path)))

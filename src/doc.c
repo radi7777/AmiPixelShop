@@ -742,7 +742,7 @@ static void comp_tile(ULONG *dst, LONG ds, const ULONG *src, LONG tflag, LONG op
     }
 }
 
-/* Basis einer Schnittmaske: naechste nicht beschnittene Pixelebene darunter
+/* Basis einer Schnittmaske: naechste nicht beschnittene Pixelebene oder Gruppe darunter
  * (gleiche Tiefe); -1 wenn keine (dann wirkt die Ebene normal) */
 LONG clip_base(LONG i)
 {
@@ -758,23 +758,47 @@ LONG clip_base(LONG i)
             return -1;
         if (b->clip)
             continue;
-        return b->kind == LK_PIXEL ? j : -1;
+        return b->kind == LK_PIXEL || b->kind == LK_GROUP ? j : -1;
     }
     return -1;
 }
 
-/* Alpha der Basis an einem Kachelpixel (mit Maske), 0..255 */
-static UBYTE *clip_alpha(LONG base, LONG idx)
+static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG idx,
+                       LONG vw, LONG vh, LONG *state);
+
+/* Alpha der Basis an einem Kachelpixel (mit Maske), 0..255. Gruppe: Alpha ihres
+ * Inhalts (fuer diese Kachel isoliert zusammengesetzt) */
+static UBYTE *clip_alpha(LONG base, LONG idx, LONG vw, LONG vh)
 {
     static UBYTE a[TILE_PIX];
+    static ULONG cbuf[MAX_DEPTH][TILE_PIX];
     Layer *b = doc->layers[base];
-    Tile *t = b->tiles[idx];
+    Tile *t = b->tiles ? b->tiles[idx] : NULL;
     const Tile *m = b->mask && b->mask_on ? b->mask[idx] : NULL;
+    const ULONG *px;
     LONG k;
+    if (b->kind == LK_GROUP) {
+        LONG lo = base - layer_block(base) + 1, st = TF_EMPTY, y;
+        ULONG *g = cbuf[b->depth < MAX_DEPTH ? b->depth : MAX_DEPTH - 1];
+        if (lo >= base || b->depth + 1 >= MAX_DEPTH)
+            return NULL;
+        memset(g, 0, sizeof(cbuf[0]));
+        comp_range(g, TILE_SIZE, lo, base - 1, b->depth + 1, idx, vw, vh, &st);
+        if (st == TF_EMPTY)
+            return NULL;
+        for (y = 0; y < vh; y++)
+            for (k = 0; k < TILE_SIZE; k++)
+                a[(y << TILE_SHIFT) | k] = k < vw ? g[y * TILE_SIZE + k] >> 24 : 0;
+        if (m)
+            for (k = 0; k < TILE_PIX; k++)
+                a[k] = (a[k] * (m->px[k] & 0xFF) * 257 + 0x8080) >> 16;
+        return a;
+    }
     if (!t || t->flag == TF_EMPTY)
         return NULL;
+    px = t->px;
     for (k = 0; k < TILE_PIX; k++) {
-        ULONG v = t->px[k] >> 24;
+        ULONG v = px[k] >> 24;
         if (m)
             v = (v * (m->px[k] & 0xFF) * 257 + 0x8080) >> 16;
         a[k] = (UBYTE)v;
@@ -967,7 +991,7 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
                 const UBYTE *ca;
                 Tile *ct = ly->tiles[idx];
                 LONG k;
-                if (!bl->visible || !(ca = clip_alpha(bi, idx)))
+                if (!bl->visible || !(ca = clip_alpha(bi, idx, vw, vh)))
                     continue;
                 if (ly->kind == LK_ADJUST) {
                     if (ly->adj && adjust_is_fill(ly->adj->cmd))
