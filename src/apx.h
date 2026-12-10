@@ -519,6 +519,11 @@ BOOL transform_begin(void);
 BOOL transform_selection_begin(void);   /* Select > Transform Selection */
 void transform_apply(void);
 void transform_set_mode(LONG m);
+enum { TL_NONE, TL_SCALE, TL_ROTATE, TL_SKEW };
+void transform_set_lock(LONG k);        /* Edit > Transform > Scale/Rotate/Skew */
+LONG transform_lock(void);
+BOOL transform_again(void);             /* Edit > Transform > Again */
+BOOL transform_again_possible(void);
 extern LONG lq_tool, lq_size, lq_pressure;
 BOOL liquify_active(void);
 BOOL liquify_begin(void);
@@ -863,6 +868,7 @@ enum {
     CMD_WINMODE, CMD_LAYER_DEL_HIDDEN,
     CMD_SAVE_COPY, CMD_CLOSE_OTHERS, CMD_RECENT_CLEAR,
     CMD_RECENT0, CMD_RECENT_LAST = CMD_RECENT0 + 9,     /* File > Open Recent */
+    CMD_TF_AGAIN, CMD_TF_SCALE, CMD_TF_ROTATE, CMD_TF_SKEW,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

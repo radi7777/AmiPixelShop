@@ -1231,7 +1231,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
         switch (buf[0]) {
         case 'q': case 'Q': c = CMD_QUIT; break;
         case 'w': case 'W': c = CMD_CLOSE; break;
-        case 't': case 'T': c = CMD_FREE_TF; break;
+        case 't': c = CMD_FREE_TF; break;
+        case 'T': c = CMD_TF_AGAIN; break;
         case 'c': c = CMD_COPY; break;
         case 'C': c = CMD_COPY_MERGED; break;
         case 'x': c = CMD_CUT; break;
@@ -1647,7 +1648,8 @@ void do_command(LONG c)
          c == CMD_EDIT_FILL || c == CMD_EDIT_STROKE ||
          c == CMD_TEXT_EDIT) && locked(LOCK_PIXELS))
         return;
-    if ((c == CMD_FREE_TF || (c >= CMD_TF_DISTORT && c <= CMD_TF_WARP) || (c >= CMD_FLIP_H && c <= CMD_ROT90CCW)) &&
+    if ((c == CMD_FREE_TF || (c >= CMD_TF_DISTORT && c <= CMD_TF_WARP) || (c >= CMD_FLIP_H && c <= CMD_ROT90CCW) ||
+         (c >= CMD_TF_AGAIN && c <= CMD_TF_SKEW)) &&
         !transform_active() && locked(LOCK_POS | LOCK_PIXELS))
         return;
 
@@ -1666,7 +1668,7 @@ void do_command(LONG c)
     }
     /* andere Bearbeitungen schliessen eine offene Transformation ab */
     if (transform_active() && c != CMD_TF_APPLY && c != CMD_TF_CANCEL && c != CMD_FREE_TF &&
-        !(c >= CMD_TF_FREE && c <= CMD_TF_WARP) &&
+        !(c >= CMD_TF_FREE && c <= CMD_TF_WARP) && !(c >= CMD_TF_SCALE && c <= CMD_TF_SKEW) &&
         !view_cmd(c)) {
         tf_dragging = tf_pending = FALSE;
         transform_apply();
@@ -1685,7 +1687,13 @@ void do_command(LONG c)
         after_edit();
         break;
     case CMD_FREE_TF:
-        if (!transform_active() && !painting && !moving && transform_begin()) {
+        if (transform_active() && transform_lock() != TL_NONE && !tf_dragging) {
+            /* aus Scale/Rotate/Skew zurueck zu Free (wie Photoshop) */
+            transform_set_lock(TL_NONE);
+            transform_set_mode(0);
+            transform_update(TRUE);
+            ui_draw_options();
+        } else if (!transform_active() && !painting && !moving && transform_begin()) {
             ui_draw_options();
             status_message("Return: apply   Esc: cancel");
         }
@@ -1718,8 +1726,31 @@ void do_command(LONG c)
         update_cursor();
         after_edit();
         break;
+    case CMD_TF_AGAIN:
+        if (painting || moving)
+            break;
+        busy(TRUE);
+        if (transform_again())
+            status_message("Transform Again");
+        busy(FALSE);
+        ui_draw_options();
+        after_edit();
+        break;
+    case CMD_TF_SCALE:
+    case CMD_TF_ROTATE:
+    case CMD_TF_SKEW:
+        if (!transform_active())
+            do_command(CMD_FREE_TF);
+        if (transform_active() && !tf_dragging) {
+            transform_set_mode(c == CMD_TF_SKEW ? 1 : 0);
+            transform_set_lock(c == CMD_TF_SCALE ? TL_SCALE : c == CMD_TF_ROTATE ? TL_ROTATE : TL_SKEW);
+            transform_update(TRUE);
+            ui_draw_options();
+        }
+        break;
     case CMD_TF_FREE:
         if (transform_active() && !tf_dragging) {
+            transform_set_lock(TL_NONE);
             transform_set_mode(0);
             transform_update(TRUE);
             ui_draw_options();
@@ -1731,6 +1762,7 @@ void do_command(LONG c)
         if (!transform_active())
             do_command(CMD_FREE_TF);
         if (transform_active()) {
+            transform_set_lock(TL_NONE);
             transform_set_mode(c - CMD_TF_FREE);
             transform_update(TRUE);
             ui_draw_options();

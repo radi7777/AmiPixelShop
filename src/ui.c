@@ -64,6 +64,8 @@ static const MenuItem m_fill[] = {
     { "Foreground Color", "Alt+Backspace", CMD_FILL_FG },
     { "Background Color", "Ctrl+Backspace", CMD_FILL_BG }, END };
 static const MenuItem m_transform[] = {
+    { "Again", "Shift+Ctrl+T", CMD_TF_AGAIN }, SEP,
+    { "Scale", "", CMD_TF_SCALE }, { "Rotate", "", CMD_TF_ROTATE }, { "Skew", "", CMD_TF_SKEW },
     { "Distort", "", CMD_TF_DISTORT }, { "Perspective", "", CMD_TF_PERSP }, { "Warp", "", CMD_TF_WARP }, SEP,
     { "Rotate 180°", "", CMD_ROT180 }, { "Rotate 90° Clockwise", "", CMD_ROT90CW },
     { "Rotate 90° Counter Clockwise", "", CMD_ROT90CCW }, SEP,
@@ -725,7 +727,8 @@ void ui_draw_options(void)
             }
             x += 14;
             if (m != 0) {
-                text(x, ty, m == 3 ? "Drag the mesh points or the inside   Return: apply   Esc: cancel"
+                text(x, ty, transform_lock() == TL_SKEW ? "Skew: drag edges or corners along their direction   Return: apply   Esc: cancel"
+                              : m == 3 ? "Drag the mesh points or the inside   Return: apply   Esc: cancel"
                               : m == 2 ? "Drag a corner: the opposite corner follows   Return: apply   Esc: cancel"
                                        : "Drag corners or edges freely (Shift: straight)   Return: apply   Esc: cancel",
                      COL_DIM);
@@ -750,7 +753,10 @@ void ui_draw_options(void)
         fill(tf_bx + 104, y + 6, 96, OPT_H - 12, COL_ACCENT);
         frame(tf_bx + 104, y + 6, 96, OPT_H - 12, COL_LINE);
         text(tf_bx + 104 + (96 - text_width("Apply")) / 2, y + (OPT_H - FONT_H) / 2, "Apply", 0xFFFFFFFF);
-        text(x + text_width(buf) + 30, ty, "Corners: scale (Shift: proportional)  Outside: rotate  Return/Esc", COL_DIM);
+        text(x + text_width(buf) + 30, ty,
+             transform_lock() == TL_SCALE ? "Scale: drag corners or edges (Shift: proportional)  Return/Esc" :
+             transform_lock() == TL_ROTATE ? "Rotate: drag anywhere outside or a handle (Shift: 15\xc2\xb0)  Return/Esc" :
+             "Corners: scale (Shift: proportional)  Outside: rotate  Return/Esc", COL_DIM);
         blit(0, y, SW, OPT_H);
         return;
     }
@@ -2927,6 +2933,8 @@ static BOOL cmd_enabled(LONG c)
         return doc->hassel;
     case CMD_SEL_LOAD: case CMD_SEL_SAVED_CLEAR:
         return doc->nasel > 0;
+    case CMD_TF_AGAIN:
+        return transform_again_possible() && !transform_active();
     case CMD_NEXT_DOC: case CMD_CLOSE_ALL: case CMD_CLOSE_OTHERS:
         return ndocs > 1;
     }

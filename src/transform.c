@@ -51,6 +51,11 @@ static LONG uv_x0, uv_y0, uv_w, uv_h;
  * Form; Skalieren/Drehen/Verschieben wirken auf alle Eck- bzw. Netzpunkte.
  * Gerendert wird weiter im verformten Modus (tf_mode). */
 static BOOL tf_ovl;
+static LONG tf_lock;            /* Edit > Transform > Scale / Rotate / Skew (TL_...) */
+/* Transform Again: zuletzt angewendete Transformation, relativ zur Quelle */
+static BOOL ta_valid;
+static LONG ta_mode;
+static float ta_sx, ta_sy, ta_ang, ta_dx, ta_dy, ta_q[8], ta_w[32];
 static float o_qx[4], o_qy[4], o_wx[16], o_wy[16];
 static float o_cx, o_cy, o_sx, o_sy;
 #define AFF_UI (tf_mode == TM_AFFINE || tf_ovl)
@@ -677,6 +682,7 @@ static void free_state(void)
     uvmap = NULL;
     tf_mode = TM_AFFINE;
     tf_ovl = FALSE;
+    tf_lock = TL_NONE;
     tf_on = FALSE;
     tf_selonly = FALSE;
     view_transform_overlay = NULL;
@@ -916,6 +922,68 @@ BOOL transform_selection_begin(void)
     return TRUE;
 }
 
+/* fuer Transform Again: Abbildung relativ zur Quelle (fx0, fy0, fw, fh) */
+static void ta_remember(void)
+{
+    LONG i;
+    ta_mode = tf_mode;
+    ta_sx = tsx; ta_sy = tsy; ta_ang = tang;
+    ta_dx = tcx - (fx0 + fw * 0.5f);
+    ta_dy = tcy - (fy0 + fh * 0.5f);
+    for (i = 0; i < 4; i++) {
+        ta_q[i * 2] = (qx[i] - fx0) / fw;
+        ta_q[i * 2 + 1] = (qy[i] - fy0) / fh;
+    }
+    for (i = 0; i < 16; i++) {
+        ta_w[i * 2] = (wx[i] - fx0) / fw;
+        ta_w[i * 2 + 1] = (wy[i] - fy0) / fh;
+    }
+    ta_valid = TRUE;
+}
+
+BOOL transform_again_possible(void)
+{
+    return ta_valid;
+}
+
+/* Edit > Transform > Again: letzte Transformation auf Ebene/Auswahl wiederholen */
+BOOL transform_again(void)
+{
+    LONG i, m = ta_mode;
+    if (!ta_valid || tf_on || !transform_begin())
+        return FALSE;
+    if (m == TM_AFFINE) {
+        tsx = ta_sx; tsy = ta_sy; tang = ta_ang;
+        tcx = fx0 + fw * 0.5f + ta_dx;
+        tcy = fy0 + fh * 0.5f + ta_dy;
+    } else {
+        transform_set_mode(m);
+        for (i = 0; i < 4; i++) {
+            qx[i] = fx0 + ta_q[i * 2] * fw;
+            qy[i] = fy0 + ta_q[i * 2 + 1] * fh;
+        }
+        for (i = 0; i < 16; i++) {
+            wx[i] = fx0 + ta_w[i * 2] * fw;
+            wy[i] = fy0 + ta_w[i * 2 + 1] * fh;
+        }
+        if (m != TM_WARP)
+            build_homography();
+    }
+    tf_rendered = TRUE;
+    transform_apply();
+    return TRUE;
+}
+
+void transform_set_lock(LONG k)
+{
+    tf_lock = k;
+}
+
+LONG transform_lock(void)
+{
+    return tf_on ? tf_lock : TL_NONE;
+}
+
 void transform_apply(void)
 {
     UndoRec *u;
@@ -934,6 +1002,7 @@ void transform_apply(void)
         transform_cancel();     /* nichts veraendert */
         return;
     }
+    ta_remember();
     if (tf_text && tf_mode == TM_AFFINE) {
         /* Text: Vorschau verwerfen, Abbildung auf Anker und Matrix, neu rendern */
         float c = cosf(tang), s = sinf(tang), L[4];
@@ -1101,12 +1170,12 @@ void transform_mouse_down(LONG mx, LONG my, BOOL shift)
         return;
     }
     if (h >= 0) {
-        drag = DR_SCALE;
+        drag = tf_lock == TL_ROTATE ? DR_ROTATE : DR_SCALE;
         drag_handle = h;
     } else if (inside(x, y))
         drag = DR_MOVE;
     else
-        drag = DR_ROTATE;
+        drag = tf_lock == TL_SCALE ? DR_NONE : DR_ROTATE;
     (void)shift;
 }
 
@@ -1127,6 +1196,31 @@ BOOL transform_mouse_move(LONG mx, LONG my, BOOL shift)
         } else if (tf_mode == TM_WARP) {
             wx[h] += ddx;
             wy[h] += ddy;
+        } else if (tf_lock == TL_SKEW) {
+            /* Skew: Kante nur entlang ihrer Richtung; Ecke entlang der passenderen Kante */
+            LONG a, b;
+            float ex, ey, el, d;
+            if (h >= 4) {
+                a = h - 4;
+                b = (h - 3) & 3;
+            } else {
+                LONG p1 = h ^ 1, p2 = 3 - h;
+                float e1x = d_qx[p1] - d_qx[h], e1y = d_qy[p1] - d_qy[h];
+                float e2x = d_qx[p2] - d_qx[h], e2y = d_qy[p2] - d_qy[h];
+                float l1 = sqrtf(e1x * e1x + e1y * e1y) + 1e-6f, l2 = sqrtf(e2x * e2x + e2y * e2y) + 1e-6f;
+                a = h;
+                b = fabsf(ddx * e1x + ddy * e1y) / l1 >= fabsf(ddx * e2x + ddy * e2y) / l2 ? p1 : p2;
+            }
+            ex = d_qx[b] - d_qx[a];
+            ey = d_qy[b] - d_qy[a];
+            el = ex * ex + ey * ey;
+            d = el > 1e-6f ? (ddx * ex + ddy * ey) / el : 0.0f;
+            ddx = ex * d;
+            ddy = ey * d;
+            qx[a] += ddx; qy[a] += ddy;
+            if (h >= 4) {
+                qx[b] += ddx; qy[b] += ddy;
+            }
         } else if (h >= 4) {            /* Kantenmitte: beide Ecken der Kante */
             LONG a = h - 4, b = (h - 3) & 3;
             if (tf_mode == TM_PERSP) {  /* Perspektive: Kante nur entlang ihrer Richtung */
