@@ -1257,6 +1257,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
         case 'j': c = CMD_LAYER_VIA_COPY; break;
         case 'J': c = CMD_LAYER_VIA_CUT; break;
         case 'D': c = CMD_RESELECT; break;
+        case ',': c = CMD_LAYERS_HIDE; break;
+        case '/': c = CMD_LAYERS_LOCK; break;
         case 'E': c = CMD_MERGE_VISIBLE; break;
         case 'e': c = CMD_MERGE_DOWN; break;
         case 'g': c = CMD_GROUP; break;
@@ -2085,6 +2087,40 @@ void do_command(LONG c)
         doc_new_adjust(map[c - CMD_NADJ_BRICON],
                        map[c - CMD_NADJ_BRICON] == CMD_ADJ_CURVES ? adj_preview : NULL);
         after_edit();
+        break; }
+    case CMD_LAYERS_HIDE: {
+        /* ausgewaehlte Ebenen aus- bzw. (wenn die aktive verborgen ist) einblenden */
+        LONG p[MAX_LAYERS], n = doc_picked(p), k;
+        UBYTE v = !doc->layers[doc->active]->visible;
+        finish_interaction();
+        for (k = 0; k < n; k++)
+            doc->layers[p[k]]->visible = v;
+        doc_mark_all_dirty();
+        redraw_all();
+        status_message(v ? "Layers shown" : "Layers hidden");
+        break; }
+    case CMD_LAYERS_LOCK: {
+        LONG p[MAX_LAYERS], n = doc_picked(p), k;
+        UBYTE cur = doc->layers[doc->active]->lock;
+        LONG la = (cur & LOCK_ALPHA) != 0, lp = (cur & LOCK_PIXELS) != 0, lo = (cur & LOCK_POS) != 0;
+        LONG all = (cur & LOCK_ALL) == LOCK_ALL;
+        DlgSlider ds[4] = {
+            { "Transparency", &la, DLG_CHECK, DLG_CHECK, "", 1 },
+            { "Image", &lp, DLG_CHECK, DLG_CHECK, "", 1 },
+            { "Position", &lo, DLG_CHECK, DLG_CHECK, "", 1 },
+            { "All", &all, DLG_CHECK, DLG_CHECK, "", 1 },
+        };
+        UndoRec *u;
+        UBYTE nl;
+        finish_interaction();
+        if (!dialog_run(n > 1 ? "Lock All Layers in Selection" : "Lock Layer", ds, 4, NULL))
+            break;
+        nl = all ? LOCK_ALL : (la ? LOCK_ALPHA : 0) | (lp ? LOCK_PIXELS : 0) | (lo ? LOCK_POS : 0);
+        u = undo_begin_struct("Lock Layers");
+        for (k = 0; k < n; k++)
+            doc->layers[p[k]]->lock = nl;
+        undo_commit(u);
+        redraw_all();
         break; }
     case CMD_FILL_SOLID: case CMD_FILL_GRAD:
         finish_interaction();

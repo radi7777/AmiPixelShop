@@ -154,6 +154,7 @@ static const MenuItem m_layer[] = {
     { "Create/Release Clipping Mask", "Alt+Ctrl+G", CMD_CLIP_TOGGLE }, SEP,
     { "Group Layers", "Ctrl+G", CMD_GROUP }, { "Ungroup Layers", "Shift+Ctrl+G", CMD_UNGROUP }, SEP,
     SUB("Arrange", m_arrange), SEP,
+    { "Hide Layers", "Ctrl+,", CMD_LAYERS_HIDE }, { "Lock Layers...", "Ctrl+/", CMD_LAYERS_LOCK }, SEP,
     { "Merge Visible", "Shift+Ctrl+E", CMD_MERGE_VISIBLE }, { "Flatten Image", "", CMD_FLATTEN }, SEP,
     { "Merge Down", "Ctrl+E", CMD_MERGE_DOWN }, { "Merge Group", "", CMD_MERGE_GROUP }, END };
 static const MenuItem m_modify[] = {

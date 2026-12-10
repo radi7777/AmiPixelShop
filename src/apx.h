@@ -871,7 +871,7 @@ enum {
     CMD_SAVE_COPY, CMD_CLOSE_OTHERS, CMD_RECENT_CLEAR,
     CMD_RECENT0, CMD_RECENT_LAST = CMD_RECENT0 + 9,     /* File > Open Recent */
     CMD_TF_AGAIN, CMD_TF_SCALE, CMD_TF_ROTATE, CMD_TF_SKEW,
-    CMD_FILL_SOLID, CMD_FILL_GRAD,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
+    CMD_FILL_SOLID, CMD_FILL_GRAD, CMD_LAYERS_HIDE, CMD_LAYERS_LOCK,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
