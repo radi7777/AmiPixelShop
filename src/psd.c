@@ -187,15 +187,31 @@ static BOOL read_channel(Rd *r, LONG w, LONG h, UBYTE *out, LONG step, UBYTE *ro
                 break;
             }
             x = 0;
+            /* laufender Zeiger statt x * step je Byte; Laengen vorab begrenzen */
             while (s < e && x < w) {
                 LONG c = (BYTE)*s++;
                 if (c >= 0) {
-                    for (c++; c > 0 && s < e && x < w; c--)
-                        o[(x++) * step] = *s++;
+                    c++;
+                    if (c > e - s) c = e - s;
+                    if (c > w - x) c = w - x;
+                    x += c;
+                    if (step == 4)
+                        for (; c > 0; c--, o += 4)
+                            *o = *s++;
+                    else
+                        for (; c > 0; c--, o += step)
+                            *o = *s++;
                 } else if (c != -128) {
                     UBYTE v = s < e ? *s++ : 0;
-                    for (c = 1 - c; c > 0 && x < w; c--)
-                        o[(x++) * step] = v;
+                    c = 1 - c;
+                    if (c > w - x) c = w - x;
+                    x += c;
+                    if (step == 4)
+                        for (; c > 0; c--, o += 4)
+                            *o = v;
+                    else
+                        for (; c > 0; c--, o += step)
+                            *o = v;
                 }
             }
         }
@@ -694,16 +710,36 @@ static BOOL put_pixels(Doc *d, Layer *l, const ULONG *buf, LONG x0, LONG y0, LON
 {
     LONG x, y;
     ULONG t0 = now_us();
-    for (y = y0 < 0 ? 0 : y0; y < y0 + h && y < d->h; y++)
-        for (x = x0 < 0 ? 0 : x0; x < x0 + w && x < d->w; x++) {
-            ULONG v = buf[(y - y0) * w + (x - x0)];
+    /* zeilenweise je Kachel-Spanne; Kachel nur anlegen, wenn die Spanne Deckendes hat,
+     * durchsichtige Pixel bleiben 0 (wie zuvor pixelweise) */
+    for (y = y0 < 0 ? 0 : y0; y < y0 + h && y < d->h; y++) {
+        LONG xe = x0 + w < d->w ? x0 + w : d->w;
+        const ULONG *src = buf + (y - y0) * w - x0;
+        for (x = x0 < 0 ? 0 : x0; x < xe; ) {
             LONG idx = (y >> TILE_SHIFT) * d->tw + (x >> TILE_SHIFT);
-            if (!(v >> 24))
-                continue;
-            if (!l->tiles[idx] && !(l->tiles[idx] = tile_new()))
-                return FALSE;
-            l->tiles[idx]->px[((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)] = v;
+            LONG se = ((x >> TILE_SHIFT) + 1) << TILE_SHIFT, k;
+            ULONG *dp;
+            if (se > xe)
+                se = xe;
+            if (!l->tiles[idx]) {
+                for (k = x; k < se && !(src[k] >> 24); k++)
+                    ;
+                if (k == se) {
+                    x = se;
+                    continue;
+                }
+                if (!(l->tiles[idx] = tile_new()))
+                    return FALSE;
+            }
+            dp = l->tiles[idx]->px + ((y & TILE_MASK) << TILE_SHIFT) - (x & ~TILE_MASK);
+            for (k = x; k < se; k++) {
+                ULONG v = src[k];
+                if (v >> 24)
+                    dp[k] = v;
+            }
+            x = se;
         }
+    }
     for (x = 0; x < d->tw * d->th; x++)
         if (l->tiles[x])
             tile_update_flag(d, l->tiles[x], x % d->tw, x / d->tw);
