@@ -149,6 +149,58 @@ Ovf *ovf_build(LONG x0, LONG y0, LONG x1, LONG y1, LONG cw, LONG ch,
     return o;
 }
 
+/* wie ovf_build, aber direkt aus einem Puffer (w x h, Ursprung x0/y0, Zeilenabstand w):
+ * zeilenweise statt einem Funktionsaufruf je Pixel (PSD-Import grosser Ebenen) */
+Ovf *ovf_from_buf(const ULONG *buf, LONG x0, LONG y0, LONG w, LONG h, LONG cw, LONG ch)
+{
+    LONG y, bx0 = x0 + w, by0 = y0 + h, bx1 = x0, by1 = y0;
+    Ovf *o;
+    /* Spannen einer Zeile ausserhalb der Flaeche: [a0,a1) und [b0,b1) in Pufferspalten */
+#define OVF_SPANS(yy, a0, a1, b0, b1) do { \
+        if ((yy) < 0 || (yy) >= ch) { a0 = 0; a1 = w; b0 = b1 = w; } \
+        else { a0 = 0; a1 = -x0 < 0 ? 0 : (-x0 > w ? w : -x0); \
+               b0 = cw - x0 < 0 ? 0 : (cw - x0 > w ? w : cw - x0); b1 = w; } \
+    } while (0)
+    for (y = 0; y < h; y++) {
+        const ULONG *row = buf + y * w;
+        LONG a0, a1, b0, b1, x, k;
+        OVF_SPANS(y0 + y, a0, a1, b0, b1);
+        for (k = 0; k < 2; k++) {
+            LONG s = k ? b0 : a0, e = k ? b1 : a1;
+            for (x = s; x < e; x++)
+                if (row[x] >> 24) {
+                    if (x0 + x < bx0) bx0 = x0 + x;
+                    if (y0 + y < by0) by0 = y0 + y;
+                    if (y0 + y >= by1) by1 = y0 + y + 1;
+                    break;
+                }
+            for (x = e - 1; x >= s; x--)
+                if (row[x] >> 24) {
+                    if (x0 + x >= bx1) bx1 = x0 + x + 1;
+                    break;
+                }
+        }
+    }
+    if (bx1 <= bx0 || by1 <= by0 || !(o = ovf_new(bx0, by0, bx1 - bx0, by1 - by0)))
+        return NULL;
+    for (y = by0; y < by1; y++) {
+        const ULONG *row = buf + (y - y0) * w;
+        ULONG *dst = o->px + (y - by0) * o->w;
+        LONG a0, a1, b0, b1, k;
+        OVF_SPANS(y, a0, a1, b0, b1);
+        for (k = 0; k < 2; k++) {
+            LONG s = k ? b0 : a0, e = k ? b1 : a1;
+            /* auf den Umriss begrenzen */
+            if (s < bx0 - x0) s = bx0 - x0;
+            if (e > bx1 - x0) e = bx1 - x0;
+            if (e > s)
+                CopyMem((APTR)(row + s), dst + (x0 + s - bx0), (e - s) * 4);
+        }
+    }
+#undef OVF_SPANS
+    return o;
+}
+
 void layer_free(Layer *l, Doc *d)
 {
     LONG i;

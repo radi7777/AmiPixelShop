@@ -362,6 +362,7 @@ Layer *layer_new(Doc *d, const char *name);
 Ovf *ovf_new(LONG x, LONG y, LONG w, LONG h);
 Ovf *ovf_clone(const Ovf *o);
 ULONG ovf_get(const Ovf *o, LONG x, LONG y);
+Ovf *ovf_from_buf(const ULONG *buf, LONG x0, LONG y0, LONG w, LONG h, LONG cw, LONG ch);
 Ovf *ovf_build(LONG x0, LONG y0, LONG x1, LONG y1, LONG cw, LONG ch,
                ULONG (*get)(LONG x, LONG y));
 void layer_free(Layer *l, Doc *d);

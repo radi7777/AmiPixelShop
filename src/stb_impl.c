@@ -13,18 +13,24 @@
 /* Deflate von zlib statt dem einfachen von stb: kleiner und schneller */
 #include <stdlib.h>
 #include "zlib.h"
+unsigned long zl_t;             /* Messung (CONVERT): Zeit in zlib */
+unsigned long now_us(void);
 static unsigned char *apx_zlib_compress(unsigned char *data, int len, int *out_len, int quality)
 {
+    unsigned long t0 = now_us();
     uLongf dl = compressBound(len);
     unsigned char *out = malloc(dl);
     (void)quality;
     if (!out)
         return NULL;
-    if (compress2(out, &dl, data, len, 6) != Z_OK) {
+    /* Stufe 3 statt 6: etwa 3x schneller, Dateien ~8 % groesser (68060: Speichern
+     * eines 1080p-PNG sonst zig Sekunden) */
+    if (compress2(out, &dl, data, len, 3) != Z_OK) {
         free(out);
         return NULL;
     }
     *out_len = (int)dl;
+    zl_t += now_us() - t0;
     return out;
 }
 #define STBIW_ZLIB_COMPRESS apx_zlib_compress

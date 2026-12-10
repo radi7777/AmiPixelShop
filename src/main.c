@@ -3793,9 +3793,13 @@ static int app_main(int argc, char **argv)
 
     /* Kommandozeile: AmiPixelShop CONVERT ein aus */
     if (argc == 4 && !strcasecmp(argv[1], "CONVERT")) {
-        char err[80];
-        ULONG t0, t1, t2;
+        char err[80], note[80];
+        ULONG t0, t1, t2, tc;
         pixel_init();
+        {
+            extern LONG psd_check;
+            psd_check = GetVar("APSCHECK", note, sizeof(note), 0) > 0;
+        }
         t0 = now_us();
         doc = file_load(argv[2], err);
         t1 = now_us();
@@ -3804,15 +3808,29 @@ static int app_main(int argc, char **argv)
             cleanup();
             return RETURN_ERROR;
         }
+        strcpy(note, err);
+        {
+            extern ULONG psd_t[4];
+            extern LONG psd_check;
+            Printf("psd: channels %ld ms, distribute %ld ms, overhang %ld ms%s\n",
+                   psd_t[0] / 1000, psd_t[1] / 1000, psd_t[2] / 1000,
+                   (ULONG)(psd_check == 2 ? " - OVERHANG MISMATCH" : psd_check ? " - overhang checked" : ""));
+        }
         doc_process_dirty();
+        tc = now_us();
         if (!file_save(doc, argv[3], err)) {
             Printf("Save failed: %s\n", (ULONG)err);
             cleanup();
             return RETURN_ERROR;
         }
         t2 = now_us();
-        Printf("%ld x %ld, %ld layers: loaded in %ld ms, saved in %ld ms\n",
-               doc->w, doc->h, doc->nlayers, (t1 - t0) / 1000, (t2 - t1) / 1000);
+        {
+            extern unsigned long zl_t;
+            Printf("zlib %ld ms\n", zl_t / 1000);
+        }
+        Printf("%ld x %ld, %ld layers: loaded in %ld ms, composite %ld ms, saved in %ld ms%s%s\n",
+               doc->w, doc->h, doc->nlayers, (t1 - t0) / 1000, (tc - t1) / 1000, (t2 - tc) / 1000,
+               (ULONG)(note[0] ? " - " : ""), (ULONG)note);
         cleanup();
         return RETURN_OK;
     }

@@ -1773,6 +1773,10 @@ Doc *file_load(const char *path, char *err)
         if (!d && strstr(err, "memory") && (d = load_stb(path)))
             /* Hinweis bei Erfolg: err bleibt gesetzt, open_file zeigt ihn an */
             strcpy(err, "Not enough memory for all layers:\nopened the flattened image (1 layer).");
+        else if (!d && strstr(err, "supports") && (d = load_stb(path))) {
+            /* mehr Ebenen als MAX_LAYERS: ebenso das zusammengesetzte Bild */
+            sprintf(err, "This file has more than %ld layers:\nopened the flattened image (1 layer).", (long)MAX_LAYERS);
+        }
     }
     else if (!(d = load_iff(path, err)) && !err[0] && !(d = load_tiff(path, err)) && !err[0] &&
              !(d = load_stb(path)))
@@ -1803,6 +1807,9 @@ BOOL file_save(Doc *d, const char *path, char *err)
         }
         if (!alpha)
             rgba_to_rgb(buf, d->w * d->h);
+        /* fester Paeth-Filter statt alle fuenf je Zeile zu probieren: Datei nur ~1 % groesser,
+         * Filtern 5x schneller (68060) */
+        stbi_write_force_png_filter = 4;
         ok = stbi_write_png(path, d->w, d->h, alpha ? 4 : 3, buf, d->w * (alpha ? 4 : 3));
     } else if (ext_is(path, ".jpg") || ext_is(path, ".jpeg")) {
         if (!(buf = flat_rgba(d, TRUE, NULL))) {

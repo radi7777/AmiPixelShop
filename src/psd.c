@@ -687,9 +687,13 @@ static ULONG pk_get(LONG x, LONG y)
     return x >= 0 && y >= 0 && x < pk_w && y < pk_h ? pk_buf[y * pk_w + x] : 0;
 }
 
+ULONG psd_t[4];                 /* Messung (CONVERT): Kanaele, Verteilen, Ueberhang, Maske */
+LONG psd_check;                 /* Test: 1 = Ueberhang doppelt bauen und vergleichen, 2 = Abweichung */
+
 static BOOL put_pixels(Doc *d, Layer *l, const ULONG *buf, LONG x0, LONG y0, LONG w, LONG h)
 {
     LONG x, y;
+    ULONG t0 = now_us();
     for (y = y0 < 0 ? 0 : y0; y < y0 + h && y < d->h; y++)
         for (x = x0 < 0 ? 0 : x0; x < x0 + w && x < d->w; x++) {
             ULONG v = buf[(y - y0) * w + (x - x0)];
@@ -703,10 +707,22 @@ static BOOL put_pixels(Doc *d, Layer *l, const ULONG *buf, LONG x0, LONG y0, LON
     for (x = 0; x < d->tw * d->th; x++)
         if (l->tiles[x])
             tile_update_flag(d, l->tiles[x], x % d->tw, x / d->tw);
+    psd_t[1] += now_us() - t0;
+    t0 = now_us();
     if (x0 < 0 || y0 < 0 || x0 + w > d->w || y0 + h > d->h) {
-        pk_buf = buf; pk_x = x0; pk_y = y0; pk_w = w; pk_h = h;
-        l->ovf = ovf_build(x0, y0, x0 + w, y0 + h, d->w, d->h, pk_get);
+        l->ovf = ovf_from_buf(buf, x0, y0, w, h, d->w, d->h);
+        if (psd_check) {
+            /* Test: gegen den alten Weg pruefen */
+            Ovf *ref;
+            pk_buf = buf; pk_x = x0; pk_y = y0; pk_w = w; pk_h = h;
+            ref = ovf_build(x0, y0, x0 + w, y0 + h, d->w, d->h, pk_get);
+            if (!ref != !l->ovf || (ref && (ref->x != l->ovf->x || ref->y != l->ovf->y || ref->w != l->ovf->w ||
+                ref->h != l->ovf->h || memcmp(ref->px, l->ovf->px, ref->w * ref->h * 4))))
+                psd_check = 2;
+            if (ref) FreeVec(ref);
+        }
     }
+    psd_t[2] += now_us() - t0;
     return TRUE;
 }
 
@@ -1333,6 +1349,7 @@ static Doc *parse(Rd *r, char *err)
             if (buf) FreeVec(buf);
             goto nomem;
         }
+        psd_t[3] = now_us();
         for (k = 0; k < rc->nch; k++) {
             WORD id = rc->chid[k];
             seek_to(r, chstart + off);
@@ -1345,6 +1362,7 @@ static Doc *parse(Rd *r, char *err)
             }
             off += rc->chlen[k];
         }
+        psd_t[0] += now_us() - psd_t[3];
         seek_to(r, chstart + off);
         if (r->bad || chstart + off > liend) {
             if (buf) FreeVec(buf);
