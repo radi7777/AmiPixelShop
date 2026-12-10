@@ -34,10 +34,10 @@ as the Amiga allows. Development is done with the help of **Claude** (Anthropic)
 | | |
 |---|---|
 | **AI** | Generative Fill with a text prompt, Remove (button or brush), Extend / outpainting, Select Subject, Remove Background - variants and Generate again, via OpenRouter directly from the Amiga (AmiSSL) |
-| **Layers** | Up to 64 layers, 25 blend modes, opacity & fill, locks, groups (pass through / isolated), multi-selection, drag &amp; drop |
-| **Masks** | Layer and group masks (linked or unlinked), clipping masks |
+| **Layers** | Up to 64 layers, 25 blend modes, opacity & fill, locks, groups (pass through / isolated), multi-selection, drag &amp; drop (also onto the trash), Align/Distribute, Hide/Lock several layers, Smart Objects from PSD (transform without quality loss) |
+| **Masks** | Layer and group masks (linked masks follow move and transform), clipping masks (also with a group as base) |
 | **Adjustments** | Levels with histogram, draggable sliders, Auto and per-channel R/G/B; Curves with histogram; Brightness/Contrast, Exposure, Vibrance, Hue/Saturation, Color Balance, Black & White, Photo Filter, Channel Mixer, Selective Color, Gradient Map, Shadows/Highlights, Threshold, Posterize, Equalize, Auto Tone/Contrast/Color, Fade |
-| **Non-destructive** | Adjustment layers (Levels, Curves, Hue/Saturation, ...), layer styles (Drop Shadow, Outer Glow, Stroke, Inner Shadow, Inner Glow, Bevel & Emboss, Satin, Color and Gradient Overlay; copy/paste, hide all), live Properties panel |
+| **Non-destructive** | Fill layers (solid color, gradient), adjustment layers (Levels, Curves, Hue/Saturation, ...), layer styles (Drop Shadow, Outer Glow, Stroke, Inner Shadow, Inner Glow, Bevel & Emboss, Satin, Color and Gradient Overlay; copy/paste, hide all), live Properties panel |
 | **Painting** | Brush, Pencil and Color Replacement, Eraser (brush, pencil, Magic Eraser, Background Eraser), Clone Stamp, Pattern Stamp (Edit > Define Pattern), History Brush, Spot Healing, Healing Brush, Patch, Red Eye, Blur/Sharpen/Smudge, Dodge/Burn/Sponge, Gradient, Paint Bucket, Shapes (rectangle, rounded rectangle, ellipse, polygon, line) |
 | **Selections** | Marquee, Single Row/Column Marquee, Selection Brush, Type Mask, Lasso, Polygonal Lasso, Magnetic Lasso, Quick Selection, Magic Wand, Color Range, Grow, Similar, Feather, Expand/Contract, Border, Smooth, Save/Load Selection (kept in .aps), Paste in Place, Paste Into, Quick Mask (Q: paint the selection, red overlay), Transform Selection (scale, rotate, distort, perspective, warp) |
 | **Type** | TrueType/OpenType text that stays editable - also when rotated, flipped or transformed - alignment, tracking, leading, anti-aliasing |
@@ -45,9 +45,9 @@ as the Amiga allows. Development is done with the help of **Claude** (Anthropic)
 | **Transform** | Free Transform, Distort, Perspective, Warp, Crop, Image/Canvas Size, Image Rotation, Trim, Reveal All, Ruler Tool (measure, Straighten), Color Sampler (4 points) |
 | **Filters** | Liquify, Gaussian, Box, Motion & Radial Blur, Blur/Blur More, Average, Unsharp Mask, Sharpen, Median, Despeckle, Dust & Scratches, Add Noise, Twirl, Pinch, Spherize, Ripple, Wave, Polar Coordinates, Clouds, Difference Clouds, Emboss, Find Edges, Oil Paint, Wind, Diffuse, Solarize, High Pass, Minimum, Maximum, Offset, Mosaic, Crystallize |
 | **ARexx** | Port `AMIPIXELSHOP`: OPEN, SAVE, NEW, CLOSE, QUIT, MENU "Filter/Blur/Gaussian Blur" (any menu item), UNDO, REDO, SELECT x y w h, SELECTALL, DESELECT, FGCOLOR, BGCOLOR, INFO, DOCUMENT, VERSION, TOFRONT, TOBACK, HELP |
-| **Workflow** | Undo/Redo with History panel and History Brush, multiple documents, Auto-Select move tool, rulers and guides with snapping, customizable toolbar, tooltips, built-in update from GitHub |
+| **Workflow** | Undo/Redo with History panel and History Brush, multiple documents, Open Recent, own RTG screen or window on the Workbench, native Amiga menus, Auto-Select move tool, rulers and guides with snapping, customizable toolbar, tooltips, built-in update from GitHub |
 | **Amiga colors** | Reduce Colors with live preview: optimized palettes (24 bit, OCS 12 bit, MagicWB, grayscale), 2-256 colors, EHB, HAM6, HAM8, Floyd-Steinberg / Atkinson / ordered dithering; New Document presets for all classic Amiga screen modes |
-| **Files** | Native `.aps` (keeps everything), layered `.psd` import, IFF ILBM import and export (EHB, HAM, 24 bit, palette and mode kept), PNG, JPEG, plus all formats your datatypes can read |
+| **Files** | Native `.aps` (keeps everything), layered `.psd` import (layer styles, adjustment and fill layers, Smart Objects), IFF ILBM import and export (EHB, HAM, 24 bit, palette and mode kept), PNG, JPEG, plus all formats your datatypes can read |
 
 ## Requirements
 

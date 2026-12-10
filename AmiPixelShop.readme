@@ -3,12 +3,12 @@ Kurz:         Ebenen-Bildbearbeitung, RTG/PiStorm
 Author:       radi777
 Uploader:     thomas.radeck@gmail.com
 Type:         gfx/edit
-Version:      0.8
+Version:      0.9
 Architecture: m68k-amigaos >= 3.2.0
 Requires:     PiStorm (Emu68) or 68060+FPU, RTG 24/32 bit, 128 MB RAM
 Distribution: Aminet
 
-AmiPixelShop 0.8 - Early Beta
+AmiPixelShop 0.9 - Early Beta
 =============================
 
 A modern, layer-based image editor written natively for the Amiga.
@@ -30,7 +30,9 @@ Features
   Extend (outpainting), Select Subject, Remove Background - directly
   from the Amiga via OpenRouter (needs AmiSSL v5 and an API key)
 - Layers (up to 64), 25 blend modes, opacity/fill, locks, groups
-- Layer masks, group masks, clipping masks, adjustment layers
+- Layer masks, group masks, clipping masks, adjustment and fill layers
+- Smart Objects from PSD files: transform without quality loss
+- Align and distribute layers, hide/lock several layers at once
 - Layer styles: drop shadow, outer/inner glow, inner shadow, stroke,
   bevel & emboss, satin, color and gradient overlay; copy/paste style
 - Brush, pencil, color replacement, eraser (magic and background
@@ -60,8 +62,12 @@ Features
 - Reduce Colors: optimized palettes (24 bit, OCS 12 bit, MagicWB),
   2-256 colors, EHB, HAM6, HAM8, dithering, live preview
 - New Document presets for the classic Amiga screen modes
-- Native .aps format, layered PSD import, IFF ILBM import and export,
-  PNG, JPEG, datatypes
+- Native .aps format, layered PSD import (layer styles, adjustment
+  layers, Smart Objects), IFF ILBM import and export, PNG, JPEG,
+  datatypes
+- Own RTG screen or a window on the Workbench; native Amiga menus;
+  Open Recent
+- English and German AmigaGuide manual (Help key)
 
 Requirements
 ------------
