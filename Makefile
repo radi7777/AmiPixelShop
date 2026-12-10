@@ -1,6 +1,8 @@
 PATH := $(HOME)/opt/m68k-amigaos-gcc-16.2/bin:$(PATH)
 CC      = m68k-amigaos-gcc
-CFLAGS  = -noixemul -O3 -m68040 -m68881 -fno-math-errno -fomit-frame-pointer -Wall -Wno-pointer-sign -Wno-stringop-truncation
+# -mtune=68060: keine 64-Bit-MUL/DIV (auf dem 68060 nur per 68060.library emuliert);
+# auf 68040/PiStorm gleich schnell (PERF 2026-12-10). Eine Datei fuer alle CPUs.
+CFLAGS  = -noixemul -O3 -m68040 -m68881 -mtune=68060 -fno-math-errno -fomit-frame-pointer -Wall -Wno-pointer-sign -Wno-stringop-truncation
 LDLIBS  = -lamiga -lm
 
 BUILD   = build
@@ -10,7 +12,7 @@ AOBJS   = $(BUILD)/pixel_asm.o
 VASM    = vasmm68k_mot
 ZSRCS   = adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil
 ZOBJS   = $(ZSRCS:%=$(BUILD)/z_%.o)
-LIBFLAGS = -noixemul -O2 -m68040 -m68881 -fno-math-errno -fomit-frame-pointer -w
+LIBFLAGS = -noixemul -O2 -m68040 -m68881 -mtune=68060 -fno-math-errno -fomit-frame-pointer -w
 
 all: $(BUILD)/AmiPixelShop $(BUILD)/proto0
 
