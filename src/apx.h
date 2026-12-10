@@ -242,7 +242,7 @@ extern LONG ndocs;
 #define COL_FIELD    0xFF262626
 
 /* ---- Layout ---- */
-#define MENU_H    22
+#define MENU_H    0         /* Menues: Amiga-Menueleiste (Titelleiste) */
 #define OPT_H     34
 #define TOOL_W    40
 #define PANEL_W   260
@@ -773,7 +773,14 @@ void ui_set_tool(LONG t);
 const char *ui_tool_name(LONG t);
 extern UWORD ui_qualifier;
 BOOL ui_menu_open(void);
-void ui_close_menu(void);
+void ui_menus_attach(void);
+void ui_menus_detach(void);
+void ui_menus_shutdown(void);
+void ui_menus_sync(void);
+void ui_menu_pick(UWORD code);
+BOOL ui_rmb_wanted(LONG x, LONG y);
+void ui_rmb_trap(BOOL on);
+struct IntuiMessage *ui_getmsg(void);
 LONG ui_popup(LONG x, LONG y, const char **items, LONG n, LONG cur);
 BOOL ui_edit_text(LONG x, LONG y, LONG w, char *buf, LONG max);
 void ui_rename_layer(void);

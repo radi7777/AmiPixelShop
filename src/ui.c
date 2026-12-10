@@ -11,6 +11,9 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/keymap.h>
+#include <proto/intuition.h>
+#include <proto/gadtools.h>
+#include <libraries/gadtools.h>
 #include <math.h>
 #include "apx.h"
 
@@ -214,8 +217,6 @@ static const MenuItem m_type[] = {
 static const MenuItem *menus[NMENUS] = {
     m_file, m_edit, m_image, m_layer, m_type, m_select, m_filter, m_view, m_window, m_help };
 
-static LONG menu_open = -1;
-static LONG title_x[NMENUS + 1];
 static char status_msg[96];
 
 static const ULONG swatches[] = {
@@ -413,25 +414,6 @@ static void fmt_zoom(char *buf, float z)
         sprintf(buf, "%ld%%", (long)(p10 / 10));
     else
         sprintf(buf, "%ld.%ld%%", (long)(p10 / 10), (long)(p10 % 10));
-}
-
-/* ---- Menueleiste ---- */
-static void draw_menu(void)
-{
-    LONG x = 34, i;
-    fill(0, 0, SW, MENU_H, COL_MENU);
-    fill(0, MENU_H - 1, SW, 1, COL_LINE);
-    fill(6, 2, 22, 18, COL_ACCENT);
-    text_bold(8, 2, "Ap", 0xFFFFFFFF);
-    for (i = 0; menu_items[i]; i++) {
-        LONG w = text_width(menu_items[i]);
-        title_x[i] = x - 8;
-        if (i == menu_open)
-            fill(x - 8, 0, w + 16, MENU_H - 1, COL_ACCENT);
-        x = text(x, 2, menu_items[i], COL_TEXT) + 16;
-    }
-    title_x[i] = x - 8;
-    text(SW - text_width("AmiPixelShop") - 10, 2, "AmiPixelShop", COL_DIM);
 }
 
 /* ---- Optionsleiste ---- */
@@ -639,7 +621,7 @@ static void brush_popup(void)
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while (!done && (im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -2850,8 +2832,6 @@ void ui_draw_status(void)
 
 void ui_draw_all(void)
 {
-    draw_menu();
-    blit(0, 0, SW, MENU_H);
     ui_draw_options();
     ui_draw_toolbar();
     ui_draw_panels();
@@ -2948,10 +2928,6 @@ static BOOL cmd_enabled(LONG c)
     return c > CMD_NONE;
 }
 
-static BOOL item_enabled(const MenuItem *it)
-{
-    return it->sub ? TRUE : cmd_enabled(it->cmd);
-}
 
 /* ---- Menuebefehl per Name (ARexx MENU): "Gaussian Blur" oder "Filter/Blur/Gaussian Blur" ---- */
 
@@ -3015,205 +2991,252 @@ LONG ui_find_menu(const char *path, BOOL *enabled)
     return CMD_NONE;
 }
 
-static LONG item_h(const MenuItem *it)
-{
-    return it->label ? 22 : 9;
-}
+/* ---- Amiga-Menues (GadTools) aus den Menuetabellen ---- */
 
-/* aufgeklappte Liste: [0] Menue, [1] Untermenue */
-typedef struct { const MenuItem *items; LONG x, y, w, h, hover; } Drop;
-static Drop dd[2];
-static BOOL sub_open;
-static ULONG *sub_save;         /* Hintergrund unter dem Untermenue */
+struct Library *GadToolsBase;
+static struct NewMenu anm[640];
+static char alab[16384];
+static LONG anm_n;
+static struct Menu *amenu;
+static APTR avi;
+static struct Window *amenu_win;
+static LONG amenu_gen;          /* zaehlt neu angelegte Menues (Fensterwechsel) */
 
-static void drop_geometry(Drop *d, const MenuItem *items, LONG x, LONG y)
+/* Haken an? */
+static BOOL item_checked(LONG c)
 {
-    const MenuItem *it;
-    LONG w = 180, h = 8;
-    for (it = items; it->cmd != -1; it++) {
-        if (it->label) {
-            LONG iw = text_width(it->label) + text_width(it->key) + 72;
-            if (iw > w)
-                w = iw;
-        }
-        h += item_h(it);
+    switch (c) {
+    case CMD_TASKBAR: return ai_taskbar;
+    case CMD_UPD_AUTO: return upd_auto;
+    case CMD_WINMODE: return gfx_inwin;
+    case CMD_RULERS: return rulers_on;
+    case CMD_QUICKMASK: return doc && doc->qmask;
+    case CMD_GUIDES_SHOW: return guides_show;
+    case CMD_GUIDES_SNAP: return guides_snap;
+    case CMD_GUIDES_LOCK: return guides_lock;
     }
-    d->items = items;
-    d->w = w;
-    d->h = h;
-    d->hover = -1;
-    if (x + w > SW)
-        x = SW - w;
-    if (y + h > SH)
-        y = SH - h;
-    d->x = x;
-    d->y = y;
+    return FALSE;
 }
 
-static void drop_draw(Drop *d)
+static BOOL item_toggle(LONG c)
 {
-    const MenuItem *it;
-    LONG y = d->y + 4, i = 0;
-    fill(d->x, d->y, d->w, d->h, 0xFF424242);
-    frame(d->x, d->y, d->w, d->h, COL_LINE);
-    for (it = d->items; it->cmd != -1; it++, i++) {
-        if (!it->label) {
-            fill(d->x + 6, y + 4, d->w - 12, 1, 0xFF2C2C2C);
-        } else {
-            BOOL en = item_enabled(it);
-            ULONG c = en ? COL_TEXT : 0xFF767676;
-            if (i == d->hover && en)
-                fill(d->x + 1, y, d->w - 2, 22, COL_ACCENT);
-            text(d->x + 22, y + 2, it->label, c);
-            if ((it->cmd == CMD_TASKBAR && ai_taskbar) || (it->cmd == CMD_UPD_AUTO && upd_auto) || (it->cmd == CMD_WINMODE && gfx_inwin) ||
-                (it->cmd == CMD_RULERS && rulers_on) || (it->cmd == CMD_QUICKMASK && doc && doc->qmask) || (it->cmd == CMD_GUIDES_SHOW && guides_show) ||
-                (it->cmd == CMD_GUIDES_SNAP && guides_snap) || (it->cmd == CMD_GUIDES_LOCK && guides_lock)) {   /* Haekchen */
-                uicon(d->x + 5, y + 5, UI_CHECK, c);
-            }
-            if (it->sub) {          /* Pfeil nach rechts */
-                uicon(d->x + d->w - 18, y + 5, UI_CHEV_RIGHT, c);
-            } else if (it->key[0])
-                text(d->x + d->w - 14 - text_width(it->key), y + 2, it->key, en ? COL_DIM : 0xFF767676);
-        }
-        y += item_h(it);
+    return c == CMD_TASKBAR || c == CMD_UPD_AUTO || c == CMD_WINMODE || c == CMD_RULERS ||
+           c == CMD_QUICKMASK || c == CMD_GUIDES_SHOW || c == CMD_GUIDES_SNAP || c == CMD_GUIDES_LOCK;
+}
+
+/* UTF-8 (unsere Texte) -> Latin-1 (Systemschrift) */
+static char *alab_put(const char *t)
+{
+    static LONG used;
+    char *d = alab + used, *r = d;
+    const UBYTE *p = (const UBYTE *)t;
+    if (used + (LONG)strlen(t) + 1 > (LONG)sizeof(alab))
+        return (char *)"?";
+    while (*p) {
+        if ((p[0] == 0xC2 || p[0] == 0xC3) && p[1] >= 0x80 && p[1] < 0xC0) {
+            *d++ = (char)(p[0] == 0xC2 ? p[1] : p[1] + 0x40);
+            p += 2;
+        } else
+            *d++ = (char)*p++;
     }
-    blit(d->x, d->y, d->w, d->h);
+    *d++ = 0;
+    used = d - alab;
+    return r;
 }
 
-static LONG drop_item_y(const Drop *d, LONG idx)
+static void anm_add(UBYTE type, const MenuItem *it)
 {
-    LONG y = d->y + 4, i;
-    for (i = 0; i < idx; i++)
-        y += item_h(&d->items[i]);
-    return y;
-}
-
-static LONG drop_item_at(const Drop *d, LONG x, LONG y)
-{
-    const MenuItem *it;
-    LONG yy = d->y + 4, i = 0;
-    if (x < d->x || x >= d->x + d->w)
-        return -1;
-    for (it = d->items; it->cmd != -1; it++, i++) {
-        LONG h = item_h(it);
-        if (y >= yy && y < yy + h)
-            return it->label ? i : -1;
-        yy += h;
-    }
-    return -1;
-}
-
-static void close_sub(void)
-{
-    LONG y;
-    Drop *d = &dd[1];
-    if (!sub_open)
+    struct NewMenu *n;
+    if (anm_n >= (LONG)(sizeof(anm) / sizeof(anm[0])) - 1)
         return;
-    sub_open = FALSE;
-    if (sub_save) {
-        for (y = 0; y < d->h; y++)
-            CopyMem(sub_save + y * d->w, bb + (d->y + y) * SW + d->x, d->w * 4);
-        FreeVec(sub_save);
-        sub_save = NULL;
-        blit(d->x, d->y, d->w, d->h);
+    n = &anm[anm_n++];
+    memset(n, 0, sizeof(*n));
+    n->nm_Type = type;
+    if (!it->label) {
+        n->nm_Label = NM_BARLABEL;
+        return;
+    }
+    n->nm_Label = (STRPTR)alab_put(it->label);
+    if (it->sub) {
+        n->nm_CommKey = (STRPTR)"\xbb";
+        n->nm_Flags = NM_COMMANDSTRING;
     } else {
-        ui_draw_all();
-        view_inval_all();
-        view_flush();
-        drop_draw(&dd[0]);
+        if (it->key && it->key[0]) {
+            n->nm_CommKey = (STRPTR)alab_put(it->key);
+            n->nm_Flags = NM_COMMANDSTRING;
+        }
+        if (item_toggle(it->cmd))
+            n->nm_Flags |= CHECKIT | MENUTOGGLE;
+        n->nm_UserData = (APTR)it->cmd;
     }
 }
 
-static void open_sub(LONG idx)
-{
-    Drop *d = &dd[1];
-    LONG y;
-    drop_geometry(d, dd[0].items[idx].sub, dd[0].x + dd[0].w - 4, drop_item_y(&dd[0], idx) - 4);
-    if (d->x < dd[0].x + dd[0].w - 4)      /* rechts kein Platz: links daneben */
-        d->x = dd[0].x - d->w + 4;
-    if ((sub_save = AllocVec(d->w * d->h * 4, MEMF_ANY)))
-        for (y = 0; y < d->h; y++)
-            CopyMem(bb + (d->y + y) * SW + d->x, sub_save + y * d->w, d->w * 4);
-    sub_open = TRUE;
-    drop_draw(d);
-}
-
-static LONG title_at(LONG x)
+static void anm_build(void)
 {
     LONG i;
-    for (i = 0; i < NMENUS; i++)
-        if (x >= title_x[i] && x < title_x[i + 1])
-            return i;
-    return -1;
-}
-
-static void open_menu(LONG m)
-{
-    if (menu_open >= 0) {
-        /* altes Menue wegraeumen */
-        if (sub_save) {
-            FreeVec(sub_save);
-            sub_save = NULL;
-        }
-        sub_open = FALSE;
-        menu_open = -1;
-        ui_draw_all();
-        view_inval_all();
-        view_flush();
-    }
-    view_set_cursor(-1, -1, 0);     /* Pinselkreis nicht ueber dem Menue */
-    view_flush();
-    menu_open = m;
-    draw_menu();
-    blit(0, 0, SW, MENU_H);
-    drop_geometry(&dd[0], menus[m], title_x[m], MENU_H - 1);
-    drop_draw(&dd[0]);
-}
-
-void ui_close_menu(void)
-{
-    if (menu_open < 0)
+    const MenuItem *it, *s;
+    if (anm_n)
         return;
-    if (sub_save) {
-        FreeVec(sub_save);
-        sub_save = NULL;
+    for (i = 0; i < NMENUS; i++) {
+        struct NewMenu *n = &anm[anm_n++];
+        memset(n, 0, sizeof(*n));
+        n->nm_Type = NM_TITLE;
+        n->nm_Label = (STRPTR)menu_items[i];
+        for (it = menus[i]; it->cmd != -1; it++) {
+            anm_add(NM_ITEM, it);
+            if (it->label && it->sub)
+                for (s = it->sub; s->cmd != -1; s++)
+                    anm_add(NM_SUB, s);
+        }
     }
-    sub_open = FALSE;
-    menu_open = -1;
-    ui_draw_all();
-    view_inval_all();
-    view_flush();
+    anm[anm_n].nm_Type = NM_END;
 }
 
-/* Maus ueber dem offenen Menue */
-static void menu_hover_at(LONG x, LONG y)
+/* Menues ans (neue) Fenster haengen */
+void ui_menus_attach(void)
 {
-    LONG it;
-    if (sub_open) {
-        it = drop_item_at(&dd[1], x, y);
-        if (it >= 0 || (x >= dd[1].x && x < dd[1].x + dd[1].w && y >= dd[1].y && y < dd[1].y + dd[1].h)) {
-            if (it != dd[1].hover) {
-                dd[1].hover = it;
-                drop_draw(&dd[1]);
-            }
+    ui_menus_detach();
+    if (!win || (!GadToolsBase && !(GadToolsBase = OpenLibrary("gadtools.library", 39))))
+        return;
+    anm_build();
+    if (!(avi = GetVisualInfoA(win->WScreen, NULL)))
+        return;
+    if (!(amenu = CreateMenusA(anm, NULL)))
+        return;
+    {
+        struct TagItem t[] = { { GTMN_NewLookMenus, TRUE }, { TAG_DONE, 0 } };
+        if (!LayoutMenusA(amenu, avi, t)) {
+            FreeMenus(amenu);
+            amenu = NULL;
             return;
         }
     }
-    it = drop_item_at(&dd[0], x, y);
-    if (it < 0 && sub_open)
-        return;                 /* zwischen den Listen: Untermenue offen lassen */
-    if (it != dd[0].hover) {
-        close_sub();
-        dd[0].hover = it;
-        drop_draw(&dd[0]);
-        if (it >= 0 && dd[0].items[it].sub)
-            open_sub(it);
+    amenu_gen++;
+    ui_menus_sync();
+    SetMenuStrip(win, amenu);
+    amenu_win = win;
+}
+
+void ui_menus_detach(void)
+{
+    if (amenu_win && amenu)
+        ClearMenuStrip(amenu_win);
+    amenu_win = NULL;
+    if (amenu)
+        FreeMenus(amenu);
+    amenu = NULL;
+    if (avi)
+        FreeVisualInfo(avi);
+    avi = NULL;
+}
+
+void ui_menus_shutdown(void)
+{
+    ui_menus_detach();
+    if (GadToolsBase)
+        CloseLibrary(GadToolsBase);
+    GadToolsBase = NULL;
+}
+
+static BOOL sync_item(struct MenuItem *it, BOOL apply)
+{
+    LONG c = (LONG)GTMENUITEM_USERDATA(it);
+    UWORD f = it->Flags;
+    if (c <= CMD_NONE)
+        return FALSE;
+    f = cmd_enabled(c) ? (f | ITEMENABLED) : (f & ~ITEMENABLED);
+    if (f & CHECKIT)
+        f = item_checked(c) ? (f | CHECKED) : (f & ~CHECKED);
+    if (f == it->Flags)
+        return FALSE;
+    if (apply)
+        it->Flags = f;
+    return TRUE;
+}
+
+static BOOL menus_walk(BOOL apply)
+{
+    struct Menu *m;
+    struct MenuItem *it, *s;
+    BOOL ch = FALSE;
+    for (m = amenu; m; m = m->NextMenu)
+        for (it = m->FirstItem; it; it = it->NextItem) {
+            ch |= sync_item(it, apply);
+            for (s = it->SubItem; s; s = s->NextItem)
+                ch |= sync_item(s, apply);
+        }
+    return ch;
+}
+
+/* grau/Haken auf den aktuellen Stand (nach Befehlen und Klicks) */
+void ui_menus_sync(void)
+{
+    if (!amenu || !doc || !menus_walk(FALSE))
+        return;
+    if (amenu_win)
+        ClearMenuStrip(amenu_win);
+    menus_walk(TRUE);
+    if (amenu_win)
+        ResetMenuStrip(amenu_win, amenu);
+}
+
+/* IDCMP_MENUPICK: alle gewaehlten Eintraege ausfuehren */
+void ui_menu_pick(UWORD code)
+{
+    LONG gen = amenu_gen;
+    while (code != MENUNULL && amenu && gen == amenu_gen) {
+        struct MenuItem *it = ItemAddress(amenu, code);
+        LONG c;
+        if (!it)
+            break;
+        c = (LONG)GTMENUITEM_USERDATA(it);
+        code = it->NextSelect;
+        if (c > CMD_NONE && doc && cmd_enabled(c))
+            do_command(c);
     }
+}
+
+/* rechte Maustaste: eigenes Kontextmenue hier (Werkzeugleiste)? Sonst Amiga-Menue */
+BOOL ui_rmb_wanted(LONG x, LONG y)
+{
+    LONG i;
+    if (x >= TOOL_W)
+        return FALSE;
+    for (i = 0; i < nslots; i++)
+        if (y >= slot_y[i] && y < slot_y[i] + 28)
+            return TRUE;
+    return FALSE;
+}
+
+/* rechte Taste selbst auswerten (TRUE) oder Intuition das Menue zeigen lassen */
+void ui_rmb_trap(BOOL on)
+{
+    if (!win || !(win->Flags & WFLG_RMBTRAP) == !on)
+        return;
+    Forbid();
+    if (on)
+        win->Flags |= WFLG_RMBTRAP;
+    else
+        win->Flags &= ~WFLG_RMBTRAP;
+    Permit();
+}
+
+/* Nachricht fuer Dialogschleifen: dort keine Menues */
+struct IntuiMessage *ui_getmsg(void)
+{
+    struct IntuiMessage *im;
+    ui_rmb_trap(TRUE);
+    while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        if (im->Class != IDCMP_MENUPICK)
+            return im;
+        ReplyMsg((struct Message *)im);
+    }
+    return NULL;
 }
 
 BOOL ui_menu_open(void)
 {
-    return menu_open >= 0;
+    return FALSE;               /* Amiga-Menues: waehrenddessen kommen keine Eingaben */
 }
 
 void status_message(const char *msg)
@@ -3258,7 +3281,7 @@ BOOL ui_mouse_down(LONG x, LONG y)
     tt_hide();
 
     /* Zoom-Feld in der Statusleiste */
-    if (menu_open < 0 && y >= SH - STATUS_H && x >= cax + 4 && x < cax + 68) {
+    if (y >= SH - STATUS_H && x >= cax + 4 && x < cax + 68) {
         char buf[16];
         BOOL ok;
         LONG v;
@@ -3272,38 +3295,6 @@ BOOL ui_mouse_down(LONG x, LONG y)
             }
         }
         ui_draw_status();
-        return TRUE;
-    }
-
-    if (menu_open >= 0) {
-        LONG m = menu_open, it;
-        const MenuItem *sel = NULL;
-        if (y < MENU_H) {
-            LONG t = title_at(x);
-            if (t < 0 || t == m)
-                ui_close_menu();
-            else
-                open_menu(t);
-            return TRUE;
-        }
-        if (sub_open && (it = drop_item_at(&dd[1], x, y)) >= 0)
-            sel = &dd[1].items[it];
-        else if ((it = drop_item_at(&dd[0], x, y)) >= 0) {
-            sel = &dd[0].items[it];
-            if (sel->sub)
-                return TRUE;    /* Untermenue bleibt offen */
-        }
-        if (sel && !item_enabled(sel))
-            return TRUE;        /* grauer Eintrag: Menue bleibt offen */
-        ui_close_menu();
-        if (sel && sel->cmd > CMD_NONE)
-            do_command(sel->cmd);
-        return TRUE;
-    }
-    if (y < MENU_H) {
-        LONG t = title_at(x);
-        if (t >= 0)
-            open_menu(t);
         return TRUE;
     }
 
@@ -3876,15 +3867,6 @@ void ui_mouse_move(LONG x, LONG y)
         color_drag_to(x, y);
         return;
     }
-    if (menu_open >= 0) {
-        LONG t = y < MENU_H ? title_at(x) : -1;
-        if (t >= 0 && t != menu_open) {
-            open_menu(t);
-            return;
-        }
-        menu_hover_at(x, y);
-        return;
-    }
     if (ldrag_from >= 0) {
         if (!ldragging && (y - ldrag_y0 > 4 || ldrag_y0 - y > 4))
             ldragging = TRUE;
@@ -4205,7 +4187,7 @@ BOOL dialog_run(const char *title, DlgSlider *ds, LONG n, void (*preview)(void))
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while ((im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -4405,7 +4387,7 @@ BOOL size_dialog(const char *title, LONG *w, LONG *h, LONG ow, LONG oh, BOOL *lo
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while (!done && (im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -4676,7 +4658,7 @@ BOOL ui_color_picker(const char *title, ULONG *color)
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while (!done && (im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im), i;
@@ -4985,7 +4967,7 @@ BOOL levels_dialog(LONG *v, LONG (*ch)[5], void (*preview)(void))
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while ((im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -5156,7 +5138,7 @@ BOOL curves_dialog(void (*preview)(void))
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while ((im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -5327,7 +5309,7 @@ LONG ui_popup(LONG x0, LONG y0, const char **items, LONG n, LONG cur)
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while ((im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im), it;
@@ -5402,7 +5384,7 @@ BOOL ui_edit_text(LONG x, LONG y, LONG w, char *buf, LONG max)
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while ((im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while ((im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code, qual = im->Qualifier;
             LONG mx = IM_X(im), my = IM_Y(im);
@@ -5652,7 +5634,7 @@ BOOL ui_new_document(NewDocSpec *s)
             SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
             done = TRUE;
         }
-        while (!done && (im = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+        while (!done && (im = ui_getmsg())) {
             ULONG class = im->Class;
             UWORD code = im->Code;
             LONG mx = IM_X(im), my = IM_Y(im), i, px = nd_px, y = nd_y0 + 84;

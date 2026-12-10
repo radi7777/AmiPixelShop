@@ -1116,9 +1116,7 @@ static BOOL handle_key(UWORD code, UWORD qual)
             do_command(CMD_EDIT_FILL);
         return FALSE;
     case 0x45:                  /* Esc */
-        if (ui_menu_open())
-            ui_close_menu();
-        else if (liquify_active())
+        if (liquify_active())
             do_command(CMD_LQ_CANCEL);
         else if (transform_active())
             do_command(CMD_TF_CANCEL);
@@ -1353,6 +1351,7 @@ static void redraw_all(void)
 static void busy(BOOL on)
 {
     if (on) {
+        ui_rmb_trap(TRUE);      /* keine Menues, solange wir rechnen */
         SetWindowPointer(win, WA_BusyPointer, TRUE, TAG_DONE);
         SetTaskPri(FindTask(NULL), -1);
         ptr_hidden = FALSE;
@@ -2942,6 +2941,7 @@ static void cleanup(void)
     ndocs = 0;
     doc = NULL;
     close_screen();
+    ui_menus_shutdown();
     if (blank_ptr) FreeVec(blank_ptr);
     if (timer_open) CloseDevice((struct IORequest *)treq);
     if (treq) DeleteIORequest((struct IORequest *)treq);
@@ -3015,8 +3015,7 @@ static BOOL open_screen(ULONG modeid)
         SA_DisplayID, modeid,
         SA_Width, SW, SA_Height, SH,
         SA_Depth, 24,
-        SA_Quiet, TRUE,
-        SA_ShowTitle, FALSE,
+        SA_ShowTitle, TRUE,     /* Titelleiste mit den Amiga-Menues */
         SA_Type, CUSTOMSCREEN,
         SA_Title, (ULONG)"AmiPixelShop",
         SA_LikeWorkbench, TRUE,
@@ -3024,15 +3023,18 @@ static BOOL open_screen(ULONG modeid)
     if (!scr)
         return FALSE;
     SW = scr->Width;
-    SH = scr->Height;
+    SH = scr->Height - (scr->BarHeight + 1);
 
     win = OpenWindowTags(NULL,
         WA_CustomScreen, (ULONG)scr,
-        WA_Left, 0, WA_Top, 0, WA_Width, SW, WA_Height, SH,
+        WA_Left, 0, WA_Top, scr->BarHeight + 1, WA_Width, SW, WA_Height, SH,
         WA_Backdrop, TRUE, WA_Borderless, TRUE,
-        WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_ReportMouse, TRUE,
-        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS,
+        WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_ReportMouse, TRUE, WA_NewLookMenus, TRUE,
+        WA_ScreenTitle, (ULONG)"AmiPixelShop",
+        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS | IDCMP_MENUPICK,
         TAG_DONE);
+    if (win)
+        SH = win->Height;
     bb = AllocVec(SW * SH * 4, MEMF_ANY);
     return win && bb;
 }
@@ -3074,9 +3076,9 @@ static BOOL open_wbwin(void)
         WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE,
         WA_SmartRefresh, TRUE, WA_NoCareRefresh, TRUE,
-        WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_ReportMouse, TRUE,
+        WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_ReportMouse, TRUE, WA_NewLookMenus, TRUE,
         WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_INTUITICKS |
-                  IDCMP_NEWSIZE | IDCMP_CLOSEWINDOW,
+                  IDCMP_NEWSIZE | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK,
         TAG_DONE);
     UnlockPubScreen(NULL, wbs);
     if (!win)
@@ -3099,6 +3101,7 @@ static BOOL open_wbwin(void)
 
 static void close_screen(void)
 {
+    ui_menus_detach();
     if (win) {
         if (gfx_inwin) {        /* Lage und Groesse fuer den naechsten Start */
             char b[48];
@@ -3126,6 +3129,8 @@ static void close_screen(void)
 static void display_relayout(void)
 {
     LONG i;
+    if (win && !win->MenuStrip)
+        ui_menus_attach();      /* neues Fenster */
     gfx_noclip();
     view_free();
     view_init();
@@ -3481,6 +3486,7 @@ static int app_main(int argc, char **argv)
     brush_rebuild();
     ui_draw_all();
     view_flush();
+    ui_menus_attach();
     if (loadpath && !strcasecmp(loadpath, "BLITTEST")) {
         blit_test();
         quit = TRUE;
@@ -3511,6 +3517,7 @@ static int app_main(int argc, char **argv)
     arexx_init();
 
     while (!quit) {
+        static BOOL menus_stale;
         ULONG winsig = 1UL << win->UserPort->mp_SigBit;
         ULONG sigs = Wait(winsig | ai_sigmask() | upd_sigmask() | arexx_sigmask() | SIGBREAKF_CTRL_C);
         struct IntuiMessage *im;
@@ -3533,7 +3540,12 @@ static int app_main(int argc, char **argv)
             mouse_y = IM_Y(im);
             ReplyMsg((struct Message *)im);
 
+            if (class != IDCMP_MOUSEMOVE && class != IDCMP_INTUITICKS)
+                menus_stale = TRUE;
             switch (class) {
+            case IDCMP_MENUPICK:
+                ui_menu_pick(code);
+                break;
             case IDCMP_NEWSIZE:
                 win_resized();
                 break;
@@ -3589,6 +3601,13 @@ static int app_main(int argc, char **argv)
         }
         if (!quit)
             win_resized();      /* auch Groessenaenderungen waehrend eines Dialogs */
+        if (!quit && win) {
+            if (menus_stale || (sigs & (arexx_sigmask() | ai_sigmask() | upd_sigmask())))
+                ui_menus_sync();
+            menus_stale = FALSE;
+            /* rechte Taste: ueber der Werkzeugleiste Kontextmenue, sonst Amiga-Menue */
+            ui_rmb_trap(ui_rmb_wanted(mouse_x, mouse_y));
+        }
         apply_move();
         mag_update();
         view_flush();
