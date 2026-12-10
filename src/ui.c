@@ -1180,7 +1180,7 @@ static ULONG tb_hold_t0;
 /* Lage der Plaetze; Abstaende zwischen den Abschnitten */
 static void toolbar_layout(void)
 {
-    LONG i, y = MENU_H + OPT_H + 12, last = -1, any_hidden = FALSE;
+    LONG i, y = MENU_H + OPT_H + TAB_H + 8, last = -1, any_hidden = FALSE;  /* unter der Kopfzeile */
     nslots = 0;
     for (i = 0; i < T_COUNT; i++) {
         tb_y[i] = -1;
@@ -1716,7 +1716,9 @@ void ui_draw_toolbar(void)
     LONG top = MENU_H + OPT_H, i, x, y, cy;
     fill(0, top, TOOL_W, SH - top, COL_BAR);
     fill(TOOL_W - 1, top, 1, SH - top, COL_LINE);
-    fill(6, top + 4, TOOL_W - 12, 2, COL_LIGHT);
+    /* Kopfzeile auf Hoehe der Dokument-Reiter (wie PhotoCraft), darunter die Werkzeuge */
+    fill(0, top, TOOL_W - 1, TAB_H, COL_PANELHD);
+    fill(6, top + TAB_H / 2 - 1, TOOL_W - 13, 2, COL_LIGHT);
     toolbar_layout();
     for (i = 0; i < nslots; i++) {
         LONG t = slot_tool[i];
