@@ -465,14 +465,17 @@ static ULONG mt_sample(LONG x, LONG y)
     return 0xFF000000 | (((a * (256 - dv) + b * dv) >> 8) * 0x010101);
 }
 
-static void mask_transform(Layer *l, const float *A, const char *name)
+/* Maske neu abbilden. inv: Ziel -> Quelle (affin, Dokumentkoordinaten) oder fn (beliebig,
+ * Pixelmitte -> Quellpunkt; FALSE = ausserhalb, dort gilt die Grundfarbe). nearest:
+ * naechster Nachbar (Spiegeln / 90-Grad-Drehen bleiben pixelgenau). */
+void mask_remap(Layer *l, const float *inv, BOOL (*fn)(float x, float y, float *u, float *v),
+                BOOL nearest, const char *name)
 {
     LONG w = doc->w, h = doc->h, n = doc->tw * doc->th, i, x, y, tx, ty;
-    float det = A[0] * A[4] - A[1] * A[3];
     Tile **nt;
     UndoRec *u;
     Ovf *no;
-    if (!l->mask || l->mask_unlink || (det > -1e-6f && det < 1e-6f))
+    if (!l->mask || l->mask_unlink)
         return;
     if (!(mt_img = AllocVec(w * h, MEMF_ANY)))
         return;
@@ -498,10 +501,12 @@ static void mask_transform(Layer *l, const float *A, const char *name)
             }
         }
     mt_ovf = l->movf;
-    mt_m[0] = A[4] / det;  mt_m[1] = -A[1] / det;
-    mt_m[3] = -A[3] / det; mt_m[4] = A[0] / det;
-    mt_m[2] = -(mt_m[0] * A[2] + mt_m[1] * A[5]);
-    mt_m[5] = -(mt_m[3] * A[2] + mt_m[4] * A[5]);
+    if (inv)
+        memcpy(mt_m, inv, sizeof(mt_m));
+    else {
+        mt_m[0] = mt_m[4] = 1.0f;
+        mt_m[1] = mt_m[2] = mt_m[3] = mt_m[5] = 0.0f;
+    }
     for (ty = 0; ty < doc->th; ty++)
         for (tx = 0; tx < doc->tw; tx++) {
             Tile *t = tile_new();
@@ -515,12 +520,27 @@ static void mask_transform(Layer *l, const float *A, const char *name)
                 LONG dU = (LONG)floorf(mt_m[0] * 65536.0f + 0.5f), dV = (LONG)floorf(mt_m[3] * 65536.0f + 0.5f);
                 ULONG *o = t->px + (y << TILE_SHIFT);
                 for (x = 0; x < TILE_SIZE; x++, U += dU, V += dV) {
-                    LONG iu = U >> 16, iv = V >> 16;
-                    ULONG fu = (U >> 8) & 0xFF, fv = (V >> 8) & 0xFF, a, b;
+                    LONG iu, iv;
+                    ULONG fu, fv, a, b;
                     if (gy >= h || (tx << TILE_SHIFT) + x >= w) {
                         o[x] = 0xFF000000 | (mt_def * 0x010101);
                         continue;
                     }
+                    if (fn) {
+                        float fu2, fv2;
+                        if (!fn((tx << TILE_SHIFT) + x + 0.5f, gy + 0.5f, &fu2, &fv2)) {
+                            o[x] = 0xFF000000 | (mt_def * 0x010101);
+                            continue;
+                        }
+                        U = (LONG)floorf((fu2 - 0.5f) * 65536.0f);
+                        V = (LONG)floorf((fv2 - 0.5f) * 65536.0f);
+                    }
+                    if (nearest) {
+                        o[x] = 0xFF000000 | (mt_get((U + 32768) >> 16, (V + 32768) >> 16) * 0x010101);
+                        continue;
+                    }
+                    iu = U >> 16; iv = V >> 16;
+                    fu = (U >> 8) & 0xFF; fv = (V >> 8) & 0xFF;
                     if ((ULONG)iu < (ULONG)(w - 1) && (ULONG)iv < (ULONG)(h - 1)) {
                         const UBYTE *s = mt_img + iv * w + iu;
                         a = (s[0] * (256 - fu) + s[1] * fu) >> 8;
@@ -537,9 +557,14 @@ static void mask_transform(Layer *l, const float *A, const char *name)
         }
     /* Ueberhang der Maske: nur, wenn das Abgebildete nicht viel groesser als das Bild ist */
     no = NULL;
-    {
+    if (!fn) {
+        float A[6], det = mt_m[0] * mt_m[4] - mt_m[1] * mt_m[3];
         float cx[4], cy[4];
         LONG bx0, by0, bx1, by1, k;
+        A[0] = mt_m[4] / det;  A[1] = -mt_m[1] / det;
+        A[3] = -mt_m[3] / det; A[4] = mt_m[0] / det;
+        A[2] = -(A[0] * mt_m[2] + A[1] * mt_m[5]);
+        A[5] = -(A[3] * mt_m[2] + A[4] * mt_m[5]);
         for (k = 0; k < 4; k++) {
             float px0 = (k & 1) ? (float)w : 0.0f, py0 = (k & 2) ? (float)h : 0.0f;
             cx[k] = A[0] * px0 + A[1] * py0 + A[2];
@@ -583,6 +608,19 @@ fail:
     mt_img = NULL;
 }
 
+/* Affine Abbildung A (Quelle -> Ziel) auf die verkettete Maske anwenden */
+void mask_transform(Layer *l, const float *A, BOOL nearest, const char *name)
+{
+    float det = A[0] * A[4] - A[1] * A[3], m[6];
+    if (det > -1e-6f && det < 1e-6f)
+        return;
+    m[0] = A[4] / det;  m[1] = -A[1] / det;
+    m[3] = -A[3] / det; m[4] = A[0] / det;
+    m[2] = -(m[0] * A[2] + m[1] * A[5]);
+    m[5] = -(m[3] * A[2] + m[4] * A[5]);
+    mask_remap(l, m, NULL, nearest, name);
+}
+
 /* Abbildung p -> (dx, dy) + L * (p - (sx, sy)) auf das Smart-Objekt anwenden und
  * neu rechnen, ein Undo-Schritt */
 BOOL smart_transform(Layer *l, const float *L, float sx, float sy, float dx, float dy, const char *name)
@@ -618,7 +656,7 @@ BOOL smart_transform(Layer *l, const float *L, float sx, float sy, float dx, flo
         float A[6];
         A[0] = L[0]; A[1] = L[1]; A[2] = dx - L[0] * sx - L[1] * sy;
         A[3] = L[2]; A[4] = L[3]; A[5] = dy - L[2] * sx - L[3] * sy;
-        mask_transform(l, A, name);
+        mask_transform(l, A, FALSE, name);
     }
     smart_t_mask = now_us() - t0;
     doc_mark_all_dirty();

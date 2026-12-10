@@ -539,6 +539,9 @@ void smart_set(Layer *l, SmartSrc *s);
 BOOL smart_render(Doc *d, Layer *l, struct UndoRec *u);
 BOOL smart_transform(Layer *l, const float *L, float sx, float sy, float dx, float dy, const char *name);
 void smart_rasterize(Layer *l);
+void mask_remap(Layer *l, const float *inv, BOOL (*fn)(float x, float y, float *u, float *v),
+                BOOL nearest, const char *name);
+void mask_transform(Layer *l, const float *A, BOOL nearest, const char *name);
 BOOL smart_convert(Layer *l);
 const ULONG *smart_get_pixels(SmartSrc *s);
 void text_commit(void);

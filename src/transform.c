@@ -657,6 +657,32 @@ static void render(BOOL smooth)
     overlay_changed();
 }
 
+/* Verknuepfte Maske wie die Pixel abbilden (nur ganze Ebene, nicht bei Auswahl) */
+static BOOL mask_uv(float x, float y, float *u, float *v)
+{
+    if (!src_uv(x, y, u, v))
+        return FALSE;
+    *u += fx0;
+    *v += fy0;
+    return TRUE;
+}
+
+static void tf_mask(BOOL nearest, const char *name)
+{
+    Layer *l = tf_layer;
+    if (tf_hadsel || !l->mask || l->mask_unlink)
+        return;
+    if (tf_mode == TM_AFFINE) {
+        float c = cosf(tang), s = sinf(tang), m[6];
+        m[0] = c / tsx; m[1] = s / tsx; m[3] = -s / tsy; m[4] = c / tsy;
+        m[2] = fx0 + fw * 0.5f - m[0] * tcx - m[1] * tcy;
+        m[5] = fy0 + fh * 0.5f - m[3] * tcx - m[4] * tcy;
+        mask_remap(l, m, NULL, nearest, name);
+    } else
+        mask_remap(l, NULL, mask_uv, FALSE, name);
+    doc_mark_all_dirty();
+}
+
 /* ---- Beginn / Ende ---- */
 
 static void free_state(void)
@@ -1030,6 +1056,7 @@ void transform_apply(void)
             tf_orig[i] = NULL;
         }
     undo_commit(u);
+    tf_mask(FALSE, "Free Transform");
     if (tf_hadsel)
         transform_selection();
     view_inval(ov_x0, ov_y0, ov_x1, ov_y1);
@@ -1115,6 +1142,7 @@ void transform_quick(float sx, float sy, float ang)
                 tf_orig[i] = NULL;
             }
         undo_commit(u);
+        tf_mask(TRUE, "Transform");
         if (tf_hadsel)
             transform_selection();
         view_inval(ov_x0, ov_y0, ov_x1, ov_y1);
