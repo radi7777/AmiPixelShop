@@ -473,7 +473,7 @@ void doc_merge_down(void)
         LONG k, ef;
         const ULONG *fe[FX_COUNT];
         for (k = 0; k < FX_COUNT; k++) {
-            fe[k] = up->fx_valid && fx_active(up->fx) && up->fxc[0] ? fx_tile_px(up, k, i, k, &ef) : NULL;
+            fe[k] = up->fx_valid && fx_active(up->fx) && up->fxc[0] ? fx_tile_px(up, k, i, k, &ef, NULL) : NULL;
             if (fe[k])
                 fxany = TRUE;
         }
@@ -770,31 +770,169 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
 
 /* Alpha der Basis an einem Kachelpixel (mit Maske), 0..255. Gruppe: Alpha ihres
  * Inhalts (fuer diese Kachel isoliert zusammengesetzt) */
+/* ---- nur Deckkraft zusammensetzen (Basis einer Schnittmaske ist eine Gruppe) ----
+ * Alpha haengt nicht von Fuellmethoden und Farben ab: jede Ebene vereinigt sich
+ * mit dem Bisherigen wie Normal (a + s * (1 - a)). Viel billiger als comp_range. */
+
+static void a_union(UBYTE *a, const UBYTE *s, LONG op)
+{
+    LONG k;
+    for (k = 0; k < TILE_PIX; k++) {
+        ULONG v = s[k], d;
+        if (!v)
+            continue;
+        if (op < 255)
+            v = (v * op * 257 + 0x8080) >> 16;
+        d = a[k];
+        a[k] = (UBYTE)(d + (((255 - d) * v * 257 + 0x8080) >> 16));
+    }
+}
+
+/* wie a_union, nur im Rechteck x0..x1-1 / y0..y1-1 (Effekt-Kachel) */
+static void a_union_rect(UBYTE *a, const FxTile *e, LONG op)
+{
+    LONG x, y;
+    for (y = e->by0; y < e->by1; y++) {
+        UBYTE *d = a + (y << TILE_SHIFT);
+        const UBYTE *s = e->a + (y << TILE_SHIFT);
+        for (x = e->bx0; x < e->bx1; x++) {
+            ULONG v = s[x], o;
+            if (!v)
+                continue;
+            if (op < 255)
+                v = (v * op * 257 + 0x8080) >> 16;
+            o = d[x];
+            d[x] = (UBYTE)(o + (((255 - o) * v * 257 + 0x8080) >> 16));
+        }
+    }
+}
+
+static void a_mul(UBYTE *s, const UBYTE *c)
+{
+    LONG k;
+    for (k = 0; k < TILE_PIX; k++)
+        s[k] = (UBYTE)((s[k] * c[k] * 257 + 0x8080) >> 16);
+}
+
+static void a_mask(UBYTE *s, const Layer *l, LONG idx)
+{
+    const Tile *m = l->mask && l->mask_on ? l->mask[idx] : NULL;
+    LONG k;
+    if (m)
+        for (k = 0; k < TILE_PIX; k++)
+            s[k] = (UBYTE)((s[k] * (m->px[k] & 0xFF) * 257 + 0x8080) >> 16);
+}
+
+/* Alpha der Pixel einer Ebene (mit Maske); FALSE wenn leer */
+static BOOL a_pixels(UBYTE *s, Layer *l, LONG idx)
+{
+    Tile *t = l->tiles ? l->tiles[idx] : NULL;
+    LONG k;
+    if (!t || t->flag == TF_EMPTY)
+        return FALSE;
+    for (k = 0; k < TILE_PIX; k++)
+        s[k] = (UBYTE)(t->px[k] >> 24);
+    a_mask(s, l, idx);
+    return TRUE;
+}
+
+static void alpha_range(UBYTE *a, LONG lo, LONG hi, LONG depth, LONG idx);
+
+/* Alpha der Basis einer Schnittmaske: Pixel (ohne Effekte) oder Gruppe; FALSE wenn leer */
+static BOOL a_base(UBYTE *s, LONG bi, LONG idx)
+{
+    Layer *b = doc->layers[bi];
+    LONG k;
+    if (b->kind == LK_GROUP) {
+        LONG lo = bi - layer_block(bi) + 1;
+        if (lo >= bi || b->depth + 1 >= MAX_DEPTH)
+            return FALSE;
+        memset(s, 0, TILE_PIX);
+        alpha_range(s, lo, bi - 1, b->depth + 1, idx);
+        a_mask(s, b, idx);
+        for (k = 0; k < TILE_PIX && !s[k]; k++)
+            ;
+        return k < TILE_PIX;
+    }
+    return a_pixels(s, b, idx);
+}
+
+static void alpha_range(UBYTE *a, LONG lo, LONG hi, LONG depth, LONG idx)
+{
+    static UBYTE gb[MAX_DEPTH][TILE_PIX], sb[MAX_DEPTH][TILE_PIX], cb[MAX_DEPTH][TILE_PIX];
+    UBYTE *s = sb[depth], *c = cb[depth];
+    LONG i = lo, k;
+    while (i <= hi) {
+        Layer *ly = doc->layers[i];
+        LONG bi, op;
+        BOOL clipped = FALSE;
+        if (ly->depth > depth) {
+            LONG h = i + 1;
+            Layer *g;
+            while (h <= hi && doc->layers[h]->depth > depth)
+                h++;
+            if (h > hi || doc->layers[h]->kind != LK_GROUP || depth + 1 >= MAX_DEPTH) {
+                if (ly->depth < MAX_DEPTH)
+                    alpha_range(a, i, h - 1, ly->depth, idx);
+                i = h;
+                continue;
+            }
+            g = doc->layers[h];
+            if (g->visible && g->opacity) {
+                UBYTE *gbuf = gb[depth];
+                memset(gbuf, 0, TILE_PIX);
+                alpha_range(gbuf, i, h - 1, depth + 1, idx);
+                a_mask(gbuf, g, idx);
+                a_union(a, gbuf, g->opacity);
+            }
+            i = h + 1;
+            continue;
+        }
+        i++;
+        if (!ly->visible || !ly->opacity || ly->kind == LK_GROUP)
+            continue;
+        if ((bi = clip_base(i - 1)) >= 0) {
+            if (!doc->layers[bi]->visible || !a_base(c, bi, idx))
+                continue;
+            clipped = TRUE;
+        }
+        if (ly->kind == LK_ADJUST) {
+            /* Korrekturen aendern kein Alpha; Fuellebenen decken (mit Maske) */
+            if (!ly->adj || !adjust_is_fill(ly->adj->cmd))
+                continue;
+            memset(s, 255, TILE_PIX);
+            a_mask(s, ly, idx);
+            if (clipped)
+                a_mul(s, c);
+            a_union(a, s, (ly->opacity * ly->fill + 127) / 255);
+            continue;
+        }
+        /* Effekte (Alpha enthaelt schon ihre Deckkraft); nicht bei Schnittmasken */
+        if (!clipped && ly->fx_valid && fx_active(ly->fx) && ly->fxc[0])
+            for (k = 0; k < FX_COUNT; k++) {
+                FxTile *e = ly->fxc[k] ? ly->fxc[k][idx] : NULL;
+                if (e && e->flag != TF_EMPTY)
+                    a_union_rect(a, e, ly->opacity);
+            }
+        op = (ly->opacity * ly->fill + 127) / 255;
+        if (op && a_pixels(s, ly, idx)) {
+            if (clipped)
+                a_mul(s, c);
+            a_union(a, s, op);
+        }
+    }
+}
+
 static UBYTE *clip_alpha(LONG base, LONG idx, LONG vw, LONG vh)
 {
     static UBYTE a[TILE_PIX];
-    static ULONG cbuf[MAX_DEPTH][TILE_PIX];
     Layer *b = doc->layers[base];
     Tile *t = b->tiles ? b->tiles[idx] : NULL;
     const Tile *m = b->mask && b->mask_on ? b->mask[idx] : NULL;
     const ULONG *px;
     LONG k;
     if (b->kind == LK_GROUP) {
-        LONG lo = base - layer_block(base) + 1, st = TF_EMPTY, y;
-        ULONG *g = cbuf[b->depth < MAX_DEPTH ? b->depth : MAX_DEPTH - 1];
-        if (lo >= base || b->depth + 1 >= MAX_DEPTH)
-            return NULL;
-        memset(g, 0, sizeof(cbuf[0]));
-        comp_range(g, TILE_SIZE, lo, base - 1, b->depth + 1, idx, vw, vh, &st);
-        if (st == TF_EMPTY)
-            return NULL;
-        for (y = 0; y < vh; y++)
-            for (k = 0; k < TILE_SIZE; k++)
-                a[(y << TILE_SHIFT) | k] = k < vw ? g[y * TILE_SIZE + k] >> 24 : 0;
-        if (m)
-            for (k = 0; k < TILE_PIX; k++)
-                a[k] = (a[k] * (m->px[k] & 0xFF) * 257 + 0x8080) >> 16;
-        return a;
+        return a_base(a, base, idx) ? a : NULL;
     }
     if (!t || t->flag == TF_EMPTY)
         return NULL;
@@ -922,6 +1060,24 @@ static void comp_adjust(ULONG *dst, LONG ds, Layer *ly, LONG idx, LONG vw, LONG 
 }
 
 /* Ebenen lo..hi der Tiefe depth einmischen; Kinder von Gruppen rekursiv */
+/* Effekt k einer Ebene einmischen; ist schon etwas da, nur das Rechteck mit Inhalt */
+static void comp_fx(ULONG *dst, LONG ds, Layer *ly, LONG k, LONG idx, LONG vw, LONG vh, LONG *state)
+{
+    LONG ef, bb[4], w, h;
+    const ULONG *e = fx_tile_px(ly, k, idx, 0, &ef, *state == TF_EMPTY ? NULL : bb);
+    if (!e)
+        return;
+    if (*state == TF_EMPTY) {
+        comp_tile(dst, ds, e, ef, ly->opacity, fx_mode[k], vw, vh, state);
+        return;
+    }
+    w = (bb[2] < vw ? bb[2] : vw) - bb[0];
+    h = (bb[3] < vh ? bb[3] : vh) - bb[1];
+    if (w > 0 && h > 0)
+        comp_tile(dst + bb[1] * ds + bb[0], ds, e + bb[1] * TILE_SIZE + bb[0], ef, ly->opacity, fx_mode[k],
+                  w, h, state);
+}
+
 static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG idx,
                        LONG vw, LONG vh, LONG *state)
 {
@@ -1028,10 +1184,7 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
         if (fxon) {
             LONG k;
             for (k = 0; k < FX_UNDER; k++) {
-                LONG ef;
-                const ULONG *e = fx_tile_px(ly, k, idx, 0, &ef);
-                if (e)
-                    comp_tile(dst, ds, e, ef, ly->opacity, fx_mode[k], vw, vh, state);
+                comp_fx(dst, ds, ly, k, idx, vw, vh, state);
             }
         }
         if (t && t->flag != TF_EMPTY && ly->fill) {
@@ -1043,10 +1196,7 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
         if (fxon) {
             LONG k;
             for (k = FX_UNDER; k < FX_COUNT; k++) {
-                LONG ef;
-                const ULONG *e = fx_tile_px(ly, k, idx, 0, &ef);
-                if (e)
-                    comp_tile(dst, ds, e, ef, ly->opacity, fx_mode[k], vw, vh, state);
+                comp_fx(dst, ds, ly, k, idx, vw, vh, state);
             }
         }
     }

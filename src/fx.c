@@ -60,6 +60,10 @@ void fx_free_cache(Layer *l, Doc *d)
             FreeVec(l->fxc[k]);
             l->fxc[k] = NULL;
         }
+    if (l->fx_hash) {
+        FreeVec(l->fx_hash);
+        l->fx_hash = NULL;
+    }
     l->fx_valid = FALSE;
 }
 
@@ -105,6 +109,7 @@ static void store(FxTile **arr, const UBYTE *buf, LONG bx0, LONG by0, LONG bw,
             LONG vw = doc->w - ox, vh = doc->h - oy;
             FxTile *t = arr[idx];
             ULONG any = 0, and_a = 0xFF, or_a = 0;
+            LONG x0 = TILE_SIZE, y0 = TILE_SIZE, x1 = 0, y1 = 0;
             if (vw > TILE_SIZE) vw = TILE_SIZE;
             if (vh > TILE_SIZE) vh = TILE_SIZE;
             if (on) {
@@ -127,14 +132,27 @@ static void store(FxTile **arr, const UBYTE *buf, LONG bx0, LONG by0, LONG bw,
             for (y = 0; y < vh; y++) {
                 const UBYTE *b = buf + (oy + y - by0) * bw + (ox - bx0);
                 UBYTE *p = t->a + (y << TILE_SHIFT);
+                ULONG ro = 0;
                 for (x = 0; x < vw; x++) {
                     ULONG a = (b[x] * op) >> 8;
                     p[x] = (UBYTE)a;
                     and_a &= a;
-                    or_a |= a;
+                    ro |= a;
+                    if (a) {
+                        if (x < x0) x0 = x;
+                        if (x >= x1) x1 = x + 1;
+                    }
                 }
+                if (ro) {
+                    if (y < y0) y0 = y;
+                    y1 = y + 1;
+                }
+                or_a |= ro;
             }
             t->flag = !or_a ? TF_EMPTY : (and_a == 0xFF ? TF_OPAQUE : TF_MIX);
+            if (!or_a)
+                x0 = y0 = x1 = y1 = 0;
+            t->bx0 = (UBYTE)x0; t->by0 = (UBYTE)y0; t->bx1 = (UBYTE)x1; t->by1 = (UBYTE)y1;
         }
 }
 
@@ -154,28 +172,36 @@ static ULONG fx_color(const LayerFx *f, LONG k)
     }
 }
 
-const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag)
+const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag, LONG *bb)
 {
     static ULONG buf[FX_COUNT][TILE_PIX];
     FxTile *t = l->fxc[k] ? l->fxc[k][idx] : NULL;
     ULONG *p = buf[slot], c;
-    LONG i, y, ox, oy;
+    LONG x, y, ox, oy, x0 = 0, y0 = 0, x1 = TILE_SIZE, y1 = TILE_SIZE;
     if (!t || t->flag == TF_EMPTY || !l->fx)
         return NULL;
     *flag = t->flag;
+    if (bb) {
+        bb[0] = x0 = t->bx0; bb[1] = y0 = t->by0;
+        bb[2] = x1 = t->bx1; bb[3] = y1 = t->by1;
+    }
     if (k == FX_GRADOV) {
         ox = (idx % doc->tw) << TILE_SHIFT;
         oy = (idx / doc->tw) << TILE_SHIFT;
         st_grad = l->fx;
         st_box = l->go_box;
-        for (y = 0; y < TILE_SIZE; y++)
-            grad_row(p + (y << TILE_SHIFT), t->a + (y << TILE_SHIFT), ox, oy + y, TILE_SIZE, 256);
+        for (y = y0; y < y1; y++)
+            grad_row(p + (y << TILE_SHIFT) + x0, t->a + (y << TILE_SHIFT) + x0, ox + x0, oy + y, x1 - x0, 256);
         st_grad = NULL;
         return p;
     }
     c = fx_color(l->fx, k) & 0xFFFFFF;
-    for (i = 0; i < TILE_PIX; i++)
-        p[i] = ((ULONG)t->a[i] << 24) | c;
+    for (y = y0; y < y1; y++) {
+        ULONG *q = p + (y << TILE_SHIFT);
+        const UBYTE *a = t->a + (y << TILE_SHIFT);
+        for (x = x0; x < x1; x++)
+            q[x] = ((ULONG)a[x] << 24) | c;
+    }
     return p;
 }
 
@@ -444,6 +470,25 @@ out:
 }
 
 /* vor dem Zusammensetzen (doc_process_dirty): Effekte nachziehen */
+/* Pruefsumme dessen, wovon die Effekte an Kachel idx abhaengen (Alpha, Maske) */
+static ULONG tile_hash(Layer *l, LONG idx)
+{
+    Tile *t = l->tiles[idx], *m = l->mask && l->mask_on ? l->mask[idx] : NULL;
+    ULONG h = 0x811C9DC5, i;
+    if (t && t->flag != TF_EMPTY) {
+        const ULONG *p = t->px;
+        for (i = 0; i < TILE_PIX; i++)
+            h = (h ^ (p[i] >> 24)) * 0x01000193;
+    } else
+        h = 1;
+    if (m) {
+        const ULONG *p = m->px;
+        for (i = 0; i < TILE_PIX; i++)
+            h = (h ^ (p[i] & 0xFF)) * 0x01000193;
+    }
+    return h;
+}
+
 void fx_process(void)
 {
     LONG i, tx, ty, tx0 = doc->tw, ty0 = doc->th, tx1 = -1, ty1 = -1;
@@ -463,24 +508,48 @@ void fx_process(void)
             }
     for (i = 0; i < doc->nlayers; i++) {
         Layer *l = doc->layers[i];
-        LONG rt, a0, b0, a1, b1;
+        LONG rt, a0, b0, a1, b1, c0, d0, c1, d1, k;
         if (!l->visible || !fx_active(l->fx)) {
             l->fx_valid = FALSE;    /* beim Einblenden ganz neu */
             continue;
         }
-        if (!l->fx_valid || !l->fxc[0]) {
+        if (!l->fx_valid || !l->fxc[0] || !l->fx_hash) {
             fx_update(l, 0, 0, doc->tw - 1, doc->th - 1);
             l->fx_valid = TRUE;
+            if (!l->fx_hash)
+                l->fx_hash = AllocVec(doc->tw * doc->th * sizeof(ULONG), MEMF_ANY);
+            if (l->fx_hash)
+                for (k = 0; k < doc->tw * doc->th; k++)
+                    l->fx_hash[k] = tile_hash(l, k);
             doc_mark_all_dirty();
             continue;
         }
         if (tx1 < 0)
             continue;
+        /* nur Kacheln, an denen sich diese Ebene geaendert hat */
+        c0 = doc->tw; d0 = doc->th; c1 = d1 = -1;
+        for (ty = ty0; ty <= ty1; ty++)
+            for (tx = tx0; tx <= tx1; tx++) {
+                LONG idx = ty * doc->tw + tx;
+                ULONG h;
+                if (!doc->dirty[idx])
+                    continue;
+                h = tile_hash(l, idx);
+                if (h == l->fx_hash[idx])
+                    continue;
+                l->fx_hash[idx] = h;
+                if (tx < c0) c0 = tx;
+                if (tx > c1) c1 = tx;
+                if (ty < d0) d0 = ty;
+                if (ty > d1) d1 = ty;
+            }
+        if (c1 < 0)
+            continue;
         rt = (fx_radius(l->fx) + TILE_SIZE - 1) >> TILE_SHIFT;
-        a0 = tx0 - rt > 0 ? tx0 - rt : 0;
-        b0 = ty0 - rt > 0 ? ty0 - rt : 0;
-        a1 = tx1 + rt < doc->tw - 1 ? tx1 + rt : doc->tw - 1;
-        b1 = ty1 + rt < doc->th - 1 ? ty1 + rt : doc->th - 1;
+        a0 = c0 - rt > 0 ? c0 - rt : 0;
+        b0 = d0 - rt > 0 ? d0 - rt : 0;
+        a1 = c1 + rt < doc->tw - 1 ? c1 + rt : doc->tw - 1;
+        b1 = d1 + rt < doc->th - 1 ? d1 + rt : doc->th - 1;
         fx_update(l, a0, b0, a1, b1);
         for (ty = b0; ty <= b1; ty++)
             for (tx = a0; tx <= a1; tx++)

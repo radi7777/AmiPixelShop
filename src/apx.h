@@ -27,6 +27,7 @@ typedef struct Tile {
 typedef struct FxTile {
     UBYTE a[TILE_PIX];
     UBYTE flag;
+    UBYTE bx0, by0, bx1, by1;   /* Rechteck mit Alpha > 0 (x1, y1 ausschliesslich) */
 } FxTile;
 
 #define MAX_LAYERS 64
@@ -135,6 +136,8 @@ typedef struct APLayer {
     FxTile **fxc[FX_COUNT];     /* Zwischenspeicher der Effekte (nur Alpha) */
     BOOL fx_valid;              /* FALSE: beim naechsten Zeichnen ganz neu rechnen */
     LONG go_box[4];             /* Rechteck des Verlaufs (x0, y0, x1, y1), von fx_update */
+    ULONG *fx_hash;             /* je Kachel Pruefsumme von Alpha und Maske: Effekte nur neu,
+                                 * wo sich die Ebene selbst geaendert hat */
     Ovf *ovf;                   /* Pixel ausserhalb der Arbeitsflaeche oder NULL */
     Ovf *movf;                  /* Maske ausserhalb (0xFF000000 | Grau), fehlt: unbekannt */
     UBYTE fill;                 /* Flaechen-Deckkraft (ohne Ebenenstil) */
@@ -645,8 +648,9 @@ BOOL crop_commit(void);
 BOOL fx_active(const LayerFx *f);
 void fx_free_cache(Layer *l, Doc *d);
 /* Effekt k der Ebene an Kachel idx als ARGB (straight), NULL wenn leer; Puffer gilt bis zum
- * naechsten Aufruf mit demselben slot (0..FX_COUNT-1) */
-const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag);
+ * naechsten Aufruf mit demselben slot (0..FX_COUNT-1). bb gesetzt: nur das Rechteck mit
+ * Inhalt wird erzeugt und in bb (x0, y0, x1, y1) geliefert, sonst die ganze Kachel */
+const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag, LONG *bb);
 void fx_process(void);
 void fx_dialog(void);
 void fx_clear(void);

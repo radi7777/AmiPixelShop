@@ -447,19 +447,23 @@ BLEND_FN(bl_exclusion, F_EXCLUSION)
 BLEND_FN(bl_subtract, F_SUBTRACT)
 BLEND_FN(bl_divide, F_DIVIDE)
 
-/* Untergrund ganz deckend (ganze Kachel): ohne Pruefung je Pixel, Kanaele
- * ausgeschrieben. Gleiche Formel wie der deckende Zweig oben; as = 0 ergibt
- * DIV255(qc * 255) = qc, also bitgenau gleich. */
+/* Untergrund ganz deckend (ganze Kachel): Kanaele ausgeschrieben. Gleiche Formel
+ * wie der deckende Zweig oben. Pixel mit Alpha 0 werden uebersprungen (as = 0 ergaebe
+ * DIV255(qc * 255) = qc, also bitgenau dasselbe); das spart bei Effekt-Kacheln viel. */
 #define BLEND_OPQ(NAME, F)                                                      \
 static void NAME(ULONG *d, const ULONG *s, LONG n, ULONG op)                    \
 {                                                                               \
     LONG i;                                                                     \
     for (i = 0; i < n; i++) {                                                   \
-        ULONG p = s[i], q = d[i];                                               \
-        LONG as = DIV255((p >> 24) * op), ia = 255 - as;                        \
-        LONG r = (q >> 16) & 0xFF, g = (q >> 8) & 0xFF, b = q & 0xFF;           \
-        LONG sr = (p >> 16) & 0xFF, sg = (p >> 8) & 0xFF, sb = p & 0xFF;        \
-        LONG mr = F(r, sr), mg = F(g, sg), mb = F(b, sb);                       \
+        ULONG p = s[i], q;                                                      \
+        LONG as, ia, r, g, b, sr, sg, sb, mr, mg, mb;                           \
+        if (!(p >> 24))                                                         \
+            continue;   /* Effekte sind meist leer: dort nichts rechnen */      \
+        q = d[i];                                                               \
+        as = DIV255((p >> 24) * op); ia = 255 - as;                             \
+        r = (q >> 16) & 0xFF; g = (q >> 8) & 0xFF; b = q & 0xFF;                \
+        sr = (p >> 16) & 0xFF; sg = (p >> 8) & 0xFF; sb = p & 0xFF;             \
+        mr = F(r, sr); mg = F(g, sg); mb = F(b, sb);                            \
         d[i] = 0xFF000000                                                       \
              | ((ULONG)DIV255(r * ia + mr * as) << 16)                          \
              | ((ULONG)DIV255(g * ia + mg * as) << 8)                           \
@@ -662,10 +666,14 @@ static void blend_opq_lut(ULONG *d, const ULONG *s, LONG n, ULONG op, const UBYT
 {
     LONG i;
     for (i = 0; i < n; i++) {
-        ULONG p = s[i], q = d[i];
-        LONG as = DIV255((p >> 24) * op), ia = 255 - as;
-        LONG r = (q >> 16) & 0xFF, g = (q >> 8) & 0xFF, b = q & 0xFF;
-        LONG mr = t[(r << 8) | ((p >> 16) & 0xFF)], mg = t[(g << 8) | ((p >> 8) & 0xFF)], mb = t[(b << 8) | (p & 0xFF)];
+        ULONG p = s[i], q;
+        LONG as, ia, r, g, b, mr, mg, mb;
+        if (!(p >> 24))
+            continue;
+        q = d[i];
+        as = DIV255((p >> 24) * op); ia = 255 - as;
+        r = (q >> 16) & 0xFF; g = (q >> 8) & 0xFF; b = q & 0xFF;
+        mr = t[(r << 8) | ((p >> 16) & 0xFF)]; mg = t[(g << 8) | ((p >> 8) & 0xFF)]; mb = t[(b << 8) | (p & 0xFF)];
         d[i] = 0xFF000000
              | ((ULONG)DIV255(r * ia + mr * as) << 16)
              | ((ULONG)DIV255(g * ia + mg * as) << 8)
