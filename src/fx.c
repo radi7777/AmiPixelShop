@@ -2,7 +2,7 @@
  * fx.c - Ebenenstile: Schlagschatten, Schein nach aussen, Kontur
  *
  * Nicht-destruktiv: Aus dem Alpha der Ebene (mit Maske) entstehen je Effekt
- * Kacheln in l->fxc[] (ARGB straight, eine Farbe, Alpha = Effekt). Beim
+ * Kacheln in l->fxc[] (nur Alpha; Farbe/Verlauf setzt fx_tile_px ein). Beim
  * Zusammensetzen liegen sie unter der Ebene (Schatten: Multiplizieren,
  * Schein: Negativ multiplizieren, Kontur: Normal).
  * Neu gerechnet wird nur um geaenderte Kacheln herum (Umriss der
@@ -89,19 +89,19 @@ static void grad_row(ULONG *p, const UBYTE *b, LONG x0, LONG y, LONG n, ULONG op
     }
 }
 
-static void store(Tile **arr, const UBYTE *buf, LONG bx0, LONG by0, LONG bw,
+static void store(FxTile **arr, const UBYTE *buf, LONG bx0, LONG by0, LONG bw,
                   LONG tx0, LONG ty0, LONG tx1, LONG ty1, ULONG color, LONG opacity, BOOL on)
 {
     LONG tx, ty, x, y;
     ULONG op = opacity * 255 / 100;
     op += op >> 7;
-    color &= 0xFFFFFF;
+    (void)color;
     for (ty = ty0; ty <= ty1; ty++)
         for (tx = tx0; tx <= tx1; tx++) {
             LONG idx = ty * doc->tw + tx, ox = tx << TILE_SHIFT, oy = ty << TILE_SHIFT;
             LONG vw = doc->w - ox, vh = doc->h - oy;
-            Tile *t = arr[idx];
-            ULONG any = 0;
+            FxTile *t = arr[idx];
+            ULONG any = 0, and_a = 0xFF, or_a = 0;
             if (vw > TILE_SIZE) vw = TILE_SIZE;
             if (vh > TILE_SIZE) vh = TILE_SIZE;
             if (on) {
@@ -119,19 +119,60 @@ static void store(Tile **arr, const UBYTE *buf, LONG bx0, LONG by0, LONG bw,
                 }
                 continue;
             }
-            if (!t && !(t = arr[idx] = tile_new()))
+            if (!t && !(t = arr[idx] = AllocVec(sizeof(FxTile), MEMF_ANY | MEMF_CLEAR)))
                 continue;
             for (y = 0; y < vh; y++) {
                 const UBYTE *b = buf + (oy + y - by0) * bw + (ox - bx0);
-                ULONG *p = t->px + (y << TILE_SHIFT);
-                if (st_grad)
-                    grad_row(p, b, ox, oy + y, vw, op);
-                else
-                    for (x = 0; x < vw; x++)
-                        p[x] = (((b[x] * op) >> 8) << 24) | color;
+                UBYTE *p = t->a + (y << TILE_SHIFT);
+                for (x = 0; x < vw; x++) {
+                    ULONG a = (b[x] * op) >> 8;
+                    p[x] = (UBYTE)a;
+                    and_a &= a;
+                    or_a |= a;
+                }
             }
-            tile_update_flag(doc, t, tx, ty);
+            t->flag = !or_a ? TF_EMPTY : (and_a == 0xFF ? TF_OPAQUE : TF_MIX);
         }
+}
+
+/* Farbe eines Effekts (ausser Verlaufsueberlagerung) */
+static ULONG fx_color(const LayerFx *f, LONG k)
+{
+    switch (k) {
+    case FX_SHADOW: return f->sh_color;
+    case FX_GLOW: return f->gl_color;
+    case FX_STROKE: return f->st_color;
+    case FX_COLOROV: return f->co_color;
+    case FX_SATIN: return f->sa_color;
+    case FX_IGLOW: return f->ig_color;
+    case FX_ISHADOW: return f->is_color;
+    case FX_BEVHI: return 0xFFFFFF;
+    default: return 0x000000;   /* FX_BEVSH */
+    }
+}
+
+const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag)
+{
+    static ULONG buf[FX_COUNT][TILE_PIX];
+    FxTile *t = l->fxc[k] ? l->fxc[k][idx] : NULL;
+    ULONG *p = buf[slot], c;
+    LONG i, y, ox, oy;
+    if (!t || t->flag == TF_EMPTY || !l->fx)
+        return NULL;
+    *flag = t->flag;
+    if (k == FX_GRADOV) {
+        ox = (idx % doc->tw) << TILE_SHIFT;
+        oy = (idx / doc->tw) << TILE_SHIFT;
+        st_grad = l->fx;
+        for (y = 0; y < TILE_SIZE; y++)
+            grad_row(p + (y << TILE_SHIFT), t->a + (y << TILE_SHIFT), ox, oy + y, TILE_SIZE, 256);
+        st_grad = NULL;
+        return p;
+    }
+    c = fx_color(l->fx, k) & 0xFFFFFF;
+    for (i = 0; i < TILE_PIX; i++)
+        p[i] = ((ULONG)t->a[i] << 24) | c;
+    return p;
 }
 
 /* eine Stufe Dilatation: 3x3-Quadrat oder Kreuz (abwechselnd ~ Achteck) */
@@ -210,7 +251,7 @@ static void fx_update(Layer *l, LONG tx0, LONG ty0, LONG tx1, LONG ty1)
     LONG cx0 = doc->tw, cy0 = doc->th, cx1 = -1, cy1 = -1, rt, tx, ty;
 
     for (k = 0; k < FX_COUNT; k++)
-        if (!l->fxc[k] && !(l->fxc[k] = AllocVec(n * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
+        if (!l->fxc[k] && !(l->fxc[k] = AllocVec(n * sizeof(FxTile *), MEMF_ANY | MEMF_CLEAR)))
             return;
     /* nur um den Inhalt der Ebene herum rechnen; ausserhalb ist alles leer */
     for (ty = 0; ty < doc->th; ty++)
@@ -309,9 +350,7 @@ static void fx_update(Layer *l, LONG tx0, LONG ty0, LONG tx1, LONG ty1)
     /* ---- auf der Ebene (Alpha der Ebene begrenzt alles) ---- */
 
     /* Verlaufs- und Farbueberlagerung */
-    st_grad = f;
     store(l->fxc[FX_GRADOV], a, bx0, by0, bw, tx0, ty0, tx1, ty1, 0, f->go_opacity, f->go_on);
-    st_grad = NULL;
     store(l->fxc[FX_COLOROV], a, bx0, by0, bw, tx0, ty0, tx1, ty1, f->co_color, f->co_opacity, f->co_on);
 
     /* Glanz: Differenz zweier gegeneinander versetzter Kopien, weich */

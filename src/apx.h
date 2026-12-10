@@ -22,6 +22,13 @@ typedef struct Tile {
     UBYTE flag;
 } Tile;
 
+/* Zwischenspeicher eines Ebeneneffekts: nur Alpha (Deckkraft eingerechnet);
+ * Farbe bzw. Verlauf kommt beim Zusammensetzen dazu (fx_tile_px) */
+typedef struct FxTile {
+    UBYTE a[TILE_PIX];
+    UBYTE flag;
+} FxTile;
+
 #define MAX_LAYERS 64
 #define MAX_ASEL 8              /* gespeicherte Auswahlen je Dokument */
 
@@ -124,7 +131,7 @@ typedef struct APLayer {
     TextInfo *text;             /* Textebene oder NULL */
     char name[32];
     LayerFx *fx;                /* Ebenenstil oder NULL */
-    Tile **fxc[FX_COUNT];       /* Zwischenspeicher der Effekte (ARGB straight) */
+    FxTile **fxc[FX_COUNT];     /* Zwischenspeicher der Effekte (nur Alpha) */
     BOOL fx_valid;              /* FALSE: beim naechsten Zeichnen ganz neu rechnen */
     Ovf *ovf;                   /* Pixel ausserhalb der Arbeitsflaeche oder NULL */
     Ovf *movf;                  /* Maske ausserhalb (0xFF000000 | Grau), fehlt: unbekannt */
@@ -635,6 +642,9 @@ BOOL crop_commit(void);
 /* fx.c: Ebenenstile */
 BOOL fx_active(const LayerFx *f);
 void fx_free_cache(Layer *l, Doc *d);
+/* Effekt k der Ebene an Kachel idx als ARGB (straight), NULL wenn leer; Puffer gilt bis zum
+ * naechsten Aufruf mit demselben slot (0..FX_COUNT-1) */
+const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag);
 void fx_process(void);
 void fx_dialog(void);
 void fx_clear(void);

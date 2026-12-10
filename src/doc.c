@@ -470,11 +470,13 @@ void doc_merge_down(void)
     for (i = 0; i < doc->tw * doc->th; i++) {
         Tile *ts = up->tiles[i], *td = lo->tiles[i];
         BOOL fxany = FALSE;
-        LONG k;
-        if (up->fx_valid && fx_active(up->fx) && up->fxc[0])
-            for (k = 0; k < FX_COUNT; k++)
-                if (up->fxc[k] && up->fxc[k][i] && up->fxc[k][i]->flag != TF_EMPTY)
-                    fxany = TRUE;
+        LONG k, ef;
+        const ULONG *fe[FX_COUNT];
+        for (k = 0; k < FX_COUNT; k++) {
+            fe[k] = up->fx_valid && fx_active(up->fx) && up->fxc[0] ? fx_tile_px(up, k, i, k, &ef) : NULL;
+            if (fe[k])
+                fxany = TRUE;
+        }
         if (((!ts || ts->flag == TF_EMPTY) && !fxany) || !up->visible || !up->opacity)
             continue;
         undo_add(u, i, td ? tile_clone(td) : NULL);
@@ -490,14 +492,14 @@ void doc_merge_down(void)
                 span_layer_first(row, td->px + y * TILE_SIZE, TILE_SIZE, 255);
                 if (fxany)
                     for (k = 0; k < FX_UNDER; k++)
-                        if (up->fxc[k] && up->fxc[k][i])
-                            span_blend(row, up->fxc[k][i]->px + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
+                        if (fe[k])
+                            span_blend(row, fe[k] + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
                 if (src && up->fill)
                     span_blend(row, src + y * TILE_SIZE, TILE_SIZE, (up->opacity * up->fill + 127) / 255, up->mode);
                 if (fxany)
                     for (k = FX_UNDER; k < FX_COUNT; k++)
-                        if (up->fxc[k] && up->fxc[k][i])
-                            span_blend(row, up->fxc[k][i]->px + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
+                        if (fe[k])
+                            span_blend(row, fe[k] + y * TILE_SIZE, TILE_SIZE, up->opacity, fx_mode[k]);
                 unpremul(row, td->px + y * TILE_SIZE, TILE_SIZE);
             }
         }
@@ -1026,9 +1028,10 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
         if (fxon) {
             LONG k;
             for (k = 0; k < FX_UNDER; k++) {
-                Tile *e = ly->fxc[k] ? ly->fxc[k][idx] : NULL;
-                if (e && e->flag != TF_EMPTY)
-                    comp_tile(dst, ds, e->px, e->flag, ly->opacity, fx_mode[k], vw, vh, state);
+                LONG ef;
+                const ULONG *e = fx_tile_px(ly, k, idx, 0, &ef);
+                if (e)
+                    comp_tile(dst, ds, e, ef, ly->opacity, fx_mode[k], vw, vh, state);
             }
         }
         if (t && t->flag != TF_EMPTY && ly->fill) {
@@ -1040,9 +1043,10 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
         if (fxon) {
             LONG k;
             for (k = FX_UNDER; k < FX_COUNT; k++) {
-                Tile *e = ly->fxc[k] ? ly->fxc[k][idx] : NULL;
-                if (e && e->flag != TF_EMPTY)
-                    comp_tile(dst, ds, e->px, e->flag, ly->opacity, fx_mode[k], vw, vh, state);
+                LONG ef;
+                const ULONG *e = fx_tile_px(ly, k, idx, 0, &ef);
+                if (e)
+                    comp_tile(dst, ds, e, ef, ly->opacity, fx_mode[k], vw, vh, state);
             }
         }
     }
