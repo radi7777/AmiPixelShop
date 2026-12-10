@@ -1457,23 +1457,53 @@ static void flatten_tile(LONG tx, LONG ty)
     doc->flatflag[idx] = (UBYTE)state;
 }
 
+/* TRUE waehrend eine Ebene gezogen wird: Kacheln ausserhalb des Fensters bleiben schmutzig
+ * und werden erst gerechnet, wenn sie sichtbar werden oder das Ziehen endet (spart auf
+ * langsamen Rechnern bei Zoom > Fit viel Arbeit je Schritt) */
+BOOL doc_defer_hidden;
+
+/* Kacheln im Fenster (einschliesslich): v[0..3] = tx0, ty0, tx1, ty1 */
+void doc_vis_tiles(LONG *v)
+{
+    extern LONG ox, oy, cvx, cvy, cvw, cvh;
+    if (zoom <= 0.0f) {
+        v[0] = v[1] = 0;
+        v[2] = v[3] = 0x7FFF;
+        return;
+    }
+    v[0] = (LONG)floorf((cvx - ox) / zoom) >> TILE_SHIFT;
+    v[1] = (LONG)floorf((cvy - oy) / zoom) >> TILE_SHIFT;
+    v[2] = (LONG)ceilf((cvx + cvw - ox) / zoom) >> TILE_SHIFT;
+    v[3] = (LONG)ceilf((cvy + cvh - oy) / zoom) >> TILE_SHIFT;
+}
+
 void doc_process_dirty(void)
 {
-    LONG tx, ty;
+    LONG tx, ty, vx0 = 0, vy0 = 0, vx1 = 0x7FFF, vy1 = 0x7FFF;
+    BOOL left = FALSE;
     if (!doc->anydirty)
         return;
+    if (doc_defer_hidden) {
+        LONG v[4];
+        doc_vis_tiles(v);
+        vx0 = v[0]; vy0 = v[1]; vx1 = v[2]; vy1 = v[3];
+    }
     fx_process();
     for (ty = 0; ty < doc->th; ty++)
         for (tx = 0; tx < doc->tw; tx++) {
             UBYTE *dp = &doc->dirty[ty * doc->tw + tx];
             if (!*dp)
                 continue;
+            if (tx < vx0 || tx > vx1 || ty < vy0 || ty > vy1) {
+                left = TRUE;
+                continue;
+            }
             *dp = 0;
             flatten_tile(tx, ty);
             view_inval_doc(tx << TILE_SHIFT, ty << TILE_SHIFT,
                            (tx + 1) << TILE_SHIFT, (ty + 1) << TILE_SHIFT);
         }
-    doc->anydirty = FALSE;
+    doc->anydirty = left;
 }
 
 ULONG layer_get(Layer *l, LONG x, LONG y)

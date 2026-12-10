@@ -495,7 +495,7 @@ LONG move_only = -1;
 void move_perf(void)
 {
     ULONG *pvsnap = NULL;
-    LONG k, i;
+    LONG k, i, vis[4];
     char buf[160];
     pf = Open("RAM:perf.txt", MODE_NEWFILE);
     doc_mark_all_dirty();
@@ -534,6 +534,8 @@ void move_perf(void)
         cb[0] = doc->bcache ? 'b' : '-';
         cb[1] = doc->acache ? 'a' : '-';
         cb[2] = 0;
+        /* Vergleich nur im Fenster: ausserhalb ist die Vorschau absichtlich veraltet */
+        doc_vis_tiles(vis);
         pvsnap = AllocVec(doc->w * doc->h * 4, MEMF_ANY);
         if (pvsnap)
             CopyMemQuick(doc->flat, pvsnap, doc->w * doc->h * 4);
@@ -550,6 +552,9 @@ void move_perf(void)
                 UBYTE *tb2 = AllocVec(doc->tw * doc->th, MEMF_ANY | MEMF_CLEAR);
                 for (j = 0; j < n; j++) {
                     ULONG a = pvsnap[j], b = doc->flat[j], c, m = 0;
+                    LONG jx = (j % doc->w) >> TILE_SHIFT, jy = (j / doc->w) >> TILE_SHIFT;
+                    if (jx < vis[0] || jx > vis[2] || jy < vis[1] || jy > vis[3])
+                        continue;
                     for (c = 0; c < 32; c += 8) {
                         LONG d = (LONG)((a >> c) & 0xFF) - (LONG)((b >> c) & 0xFF);
                         if (d > 3 || d < -3) m = 1;
@@ -582,8 +587,11 @@ void move_perf(void)
                 FreeVec(pvsnap);
                 pvsnap = NULL;
             }
-            sprintf(fn, "RAM:mv%ld.png", (long)k);
-            file_save(doc, fn, err);
+            {
+                extern unsigned long crc32(unsigned long, const unsigned char *, unsigned int);
+                sprintf(buf, "   result crc %08lx\n", crc32(0, (const unsigned char *)doc->flat, doc->w * doc->h * 4));
+                if (pf) Write(pf, buf, strlen(buf));
+            }
         }
         sprintf(buf, "%2ld %-24.24s %s %s start %4ld  step: shift %4ld comp %4ld view %3ld = %4ld  end %4ld ms\n",
                 (long)k, l->name, l->mask ? "M" : " ", cb, (long)(tb / 1000), (long)(tu / 10000), (long)(tc / 10000),

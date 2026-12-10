@@ -181,6 +181,8 @@ static Tile **pv_real;          /* echte Originale (mv_orig zeigt waehrend der V
 static Ovf *pv_real_ovf, *pv_ovf;
 static UBYTE pv_mask_on;
 static Tile *pv_pool;           /* alle verrechneten Kacheln in einem Block (schneller als einzeln) */
+static UBYTE *mv_lag;
+static BOOL mv_lag_any;
 /* Abstand der Kacheln im Block: sizeof(Tile) ist nur durch 2 teilbar; ohne Aufrunden lag jede
  * zweite Kachel schief, und CopyMemQuick (MOVE16 auf 68040/Emu68) kopierte dorthin Muell -
  * quadratische Fehler beim Ziehen. Darum jede Kachel auf 16 Byte ausgerichtet. */
@@ -509,7 +511,8 @@ static void pv_end(void)
     pv_on = FALSE;
     if (mv_shifted) {
         mv_first = FALSE;
-        layer_shift(cur_dx, cur_dy);
+        layer_shift(cur_dx, cur_dy);    /* alle Kacheln: Vorgemerktes ist damit erledigt */
+        mv_lag_any = FALSE;
         mm_shift(cur_dx, cur_dy);
     }
     doc_mark_all_dirty();
@@ -535,6 +538,11 @@ static void free_state(void)
     fpx = NULL;
     fsel = NULL;
     mv_active = FALSE;
+    doc_defer_hidden = FALSE;
+    if (mv_lag)
+        FreeVec(mv_lag);
+    mv_lag = NULL;
+    mv_lag_any = FALSE;
 }
 
 void move_begin(void)
@@ -807,9 +815,12 @@ void move_update(LONG dx, LONG dy)
         view_ants_rebuild();
         return;
     }
-    /* ab dem zweiten Schritt (Ziehen): Ebenen darueber einmal vorberechnen, wenn moeglich */
+    /* ab dem zweiten Schritt (Ziehen): Ebenen darueber einmal vorberechnen, wenn moeglich;
+     * unsichtbare Kacheln erst am Ende zusammensetzen */
     if (mv_shifted && !doc->acache)
         doc_cache_above(mv_hi);
+    if (mv_shifted)
+        doc_defer_hidden = TRUE;
     cur_dx = dx;
     cur_dy = dy;
     mv_first = !mv_shifted;
@@ -848,15 +859,39 @@ static BOOL src_empty(LONG sx, LONG sy, LONG w, LONG h)
     return TRUE;
 }
 
-static void layer_shift(LONG dx, LONG dy)
+/* Beim Ziehen (eine Ebene, keine Schwebe) Kacheln ausserhalb des Fensters nicht neu
+ * aufbauen, nur vormerken; lag_catchup holt sie am Ende nach (layer_shift rechnet immer
+ * vom Original aus, Auslassen ist also verlustfrei) */
+
+/* only != NULL: nur diese Kacheln (Nachholen) */
+static void layer_shift_ex(LONG dx, LONG dy, const UBYTE *only)
 {
-    LONG i, n, y;
+    LONG i, n, y, v[4];
+    BOOL lag = doc_defer_hidden && !mv_group && !mv_float && !only;
     n = ntiles();
+    if (lag) {
+        if (!mv_lag)
+            mv_lag = AllocVec(n, MEMF_ANY | MEMF_CLEAR);
+        if (mv_lag)
+            doc_vis_tiles(v);
+        else
+            lag = FALSE;
+    }
     for (i = 0; i < n; i++) {
         LONG tx = i % doc->tw, ty = i / doc->tw;
         LONG x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT;
         LONG vw = doc->w - x0, vh = doc->h - y0;
         Tile *t;
+        if (only && !only[i])
+            continue;
+        if (lag) {
+            if (tx < v[0] || tx > v[2] || ty < v[1] || ty > v[3]) {
+                mv_lag[i] = 1;
+                mv_lag_any = TRUE;
+                continue;
+            }
+            mv_lag[i] = 0;
+        }
         if (vw > TILE_SIZE) vw = TILE_SIZE;
         if (vh > TILE_SIZE) vh = TILE_SIZE;
         if (src_empty(x0 - dx, y0 - dy, vw, vh)) {
@@ -880,6 +915,28 @@ static void layer_shift(LONG dx, LONG dy)
     }
 }
 
+static void layer_shift(LONG dx, LONG dy)
+{
+    layer_shift_ex(dx, dy, NULL);
+}
+
+/* vorgemerkte Kacheln auf die Endlage bringen (Fenster spielt keine Rolle mehr) */
+static void lag_catchup(void)
+{
+    LONG i, n = ntiles();
+    UBYTE *keep = mv_lag;
+    if (!mv_lag_any || !mv_lag)
+        return;
+    doc_defer_hidden = FALSE;
+    mv_lag = NULL;
+    layer_shift_ex(cur_dx, cur_dy, keep);
+    for (i = 0; i < n; i++)
+        if (keep[i])
+            doc_mark_dirty(i % doc->tw, i / doc->tw);
+    FreeVec(keep);
+    mv_lag_any = FALSE;
+}
+
 static void end_layer(UndoRec *u);
 
 /* Originale unveraendert zuruecklegen (Klick ohne Ziehen) */
@@ -898,6 +955,7 @@ static void restore_stolen(void)
 void move_end(void)
 {
     UndoRec *u;
+    doc_defer_hidden = FALSE;
     if (!mv_active)
         return;
     if (doc->acache)
@@ -910,6 +968,7 @@ void move_end(void)
         return;
     }
     pv_end();
+    lag_catchup();
     if (mv_stolen && !mv_shifted) {
         mm_end(FALSE);          /* nicht bewegt: nichts zu tun */
         LONG k;

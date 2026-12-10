@@ -3881,9 +3881,16 @@ static int app_main(int argc, char **argv)
         extern BOOL move_nopv;
         extern LONG move_only;
         move_nopv = nfiles >= 3 && !strcasecmp(argv[3], "NOPV");
-        if (nfiles >= 3 && (argv[3][0] == 'L' || argv[3][0] == 'l'))
-            move_only = atoi(argv[3] + 1);
+        LONG zi, zpct = 0;
+        for (zi = 3; zi <= nfiles; zi++) {
+            if (argv[zi][0] == 'L' || argv[zi][0] == 'l')
+                move_only = atoi(argv[zi] + 1);
+            if (argv[zi][0] == 'Z' || argv[zi][0] == 'z')
+                zpct = atoi(argv[zi] + 1);     /* Z200 = 200 % */
+        }
         open_file(argv[2]);
+        if (doc && zpct > 0)
+            view_set_zoom(zpct / 100.0f, cvx + cvw / 2, cvy + cvh / 2);
         if (doc)
             move_perf();
         quit = TRUE;

@@ -452,6 +452,8 @@ void doc_fill_selection(ULONG color, BOOL clear);
 
 /* ---- Ansicht (view.c) ---- */
 extern float zoom;
+extern BOOL doc_defer_hidden;   /* doc.c: beim Ziehen Unsichtbares aufschieben */
+void doc_vis_tiles(LONG *v);
 extern LONG ox, oy;
 extern LONG cvx, cvy, cvw, cvh;
 extern LONG cax, caw;           /* Bereich zwischen Werkzeugleiste und Panels (mit Linealen) */
