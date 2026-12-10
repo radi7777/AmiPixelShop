@@ -636,6 +636,7 @@ static void fx_item(void *ctx, const ULONG *path, const LONG *li, LONG depth, UL
             FXSET(f->go_on, f->go_opacity, dummy, dummy, dummy)
             else if (key == K('A','n','g','l')) f->go_angle = iv;
             else if (key == K('R','v','r','s')) f->go_reverse = iv != 0;
+            else if (key == K('A','l','g','n')) f->go_align = iv != 0;
         } else if (fxk == K('e','b','b','l')) {
             FXSET(f->bv_on, dummy, f->bv_angle, dummy, f->bv_size)
             else if (key == K('h','g','l','O')) f->bv_hi_op = iv;

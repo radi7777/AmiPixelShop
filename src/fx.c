@@ -65,6 +65,7 @@ void fx_free_cache(Layer *l, Doc *d)
 
 /* Effekt-Alpha (Puffer bx0/by0, Breite bw) in die Kacheln tx0..tx1/ty0..ty1 */
 static const LayerFx *st_grad;  /* gesetzt: Farbe aus der Verlaufsueberlagerung */
+static const LONG *st_box;      /* Rechteck des Verlaufs */
 
 /* Farbe des Verlaufs an (x,y): ueber die ganze Arbeitsflaeche, Winkel wie
  * Photoshop (90 Grad = unten nach oben), 16.16 Festkomma je Zeile */
@@ -72,14 +73,16 @@ static void grad_row(ULONG *p, const UBYTE *b, LONG x0, LONG y, LONG n, ULONG op
 {
     const LayerFx *f = st_grad;
     float a = f->go_angle * (3.14159265f / 180.0f), ca = cosf(a), sa = -sinf(a);
-    float ext = (doc->w * 0.5f) * (ca < 0 ? -ca : ca) + (doc->h * 0.5f) * (sa < 0 ? -sa : sa), t0;
+    float bw = (float)(st_box[2] - st_box[0]), bh = (float)(st_box[3] - st_box[1]);
+    float cx = st_box[0] + bw * 0.5f, cy = st_box[1] + bh * 0.5f;
+    float ext = (bw * 0.5f) * (ca < 0 ? -ca : ca) + (bh * 0.5f) * (sa < 0 ? -sa : sa), t0;
     ULONG c0 = f->go_reverse ? f->go_c1 : f->go_c0, c1 = f->go_reverse ? f->go_c0 : f->go_c1;
     LONG r0 = (c0 >> 16) & 0xFF, g0 = (c0 >> 8) & 0xFF, b0 = c0 & 0xFF;
     LONG dr = (LONG)((c1 >> 16) & 0xFF) - r0, dg = (LONG)((c1 >> 8) & 0xFF) - g0, db = (LONG)(c1 & 0xFF) - b0;
     LONG t, dt, x;
     if (ext < 1.0f)
         ext = 1.0f;
-    t0 = ((x0 + 0.5f - doc->w * 0.5f) * ca + (y + 0.5f - doc->h * 0.5f) * sa) / (2.0f * ext) + 0.5f;
+    t0 = ((x0 + 0.5f - cx) * ca + (y + 0.5f - cy) * sa) / (2.0f * ext) + 0.5f;
     t = (LONG)(t0 * 65536.0f);
     dt = (LONG)(ca / (2.0f * ext) * 65536.0f);
     for (x = 0; x < n; x++, t += dt) {
@@ -164,6 +167,7 @@ const ULONG *fx_tile_px(Layer *l, LONG k, LONG idx, LONG slot, LONG *flag)
         ox = (idx % doc->tw) << TILE_SHIFT;
         oy = (idx / doc->tw) << TILE_SHIFT;
         st_grad = l->fx;
+        st_box = l->go_box;
         for (y = 0; y < TILE_SIZE; y++)
             grad_row(p + (y << TILE_SHIFT), t->a + (y << TILE_SHIFT), ox, oy + y, TILE_SIZE, 256);
         st_grad = NULL;
@@ -253,6 +257,19 @@ static void fx_update(Layer *l, LONG tx0, LONG ty0, LONG tx1, LONG ty1)
     for (k = 0; k < FX_COUNT; k++)
         if (!l->fxc[k] && !(l->fxc[k] = AllocVec(n * sizeof(FxTile *), MEMF_ANY | MEMF_CLEAR)))
             return;
+    /* Verlauf: Arbeitsflaeche oder Umriss der Ebene; aendert der sich, alles neu zeichnen */
+    if (f->go_on) {
+        LONG b[4] = { 0, 0, doc->w, doc->h };
+        if (f->go_align && !layer_bounds(l, &b[0], &b[1], &b[2], &b[3])) {
+            b[0] = b[1] = 0; b[2] = doc->w; b[3] = doc->h;
+        }
+        if (b[2] <= b[0]) b[2] = b[0] + 1;
+        if (b[3] <= b[1]) b[3] = b[1] + 1;
+        if (memcmp(b, l->go_box, sizeof(b))) {
+            CopyMem(b, l->go_box, sizeof(b));
+            doc_mark_all_dirty();
+        }
+    }
     /* nur um den Inhalt der Ebene herum rechnen; ausserhalb ist alles leer */
     for (ty = 0; ty < doc->th; ty++)
         for (tx = 0; tx < doc->tw; tx++) {
@@ -370,7 +387,10 @@ static void fx_update(Layer *l, LONG tx0, LONG ty0, LONG tx1, LONG ty1)
     if (f->ig_on) {
         for (k = 0; k < bw * bh; k++)
             t1[k] = 255 - a[k];
-        blur3(t1, bw, bh, f->ig_size);
+        /* etwas breiter als die anderen Effekte (an Photoshop gemessen: Groesse 18 -> Radius 7) */
+        if (f->ig_size > 0)
+            for (k = 0; k < 3; k++)
+                mask_blur(t1, bw, 0, 0, bw, bh, (f->ig_size * 2 + 2) / 5);
         for (k = 0; k < bw * bh; k++)
             t1[k] = t1[k] >= 128 ? 255 : t1[k] * 2;
         inside(t1, a, bw * bh);
@@ -584,6 +604,7 @@ void fx_dialog(void)
         { "Angle:", &fd_edit.go_angle, -180, 180, "°", 1 },
         { "Start Color:", (LONG *)&fd_edit.go_c0, DLG_COLOR, DLG_COLOR, "", 1 },
         { "End Color:", (LONG *)&fd_edit.go_c1, DLG_COLOR, DLG_COLOR, "", 1 },
+        { "Align with Layer", &fd_edit.go_align, DLG_CHECK, DLG_CHECK, "", 1 },
     };
 
     fd_layer = doc->layers[doc->active];
@@ -644,6 +665,7 @@ void fx_sanitize(LayerFx *f)
     f->co_on = f->co_on != 0;
     f->go_on = f->go_on != 0;
     f->go_reverse = f->go_reverse != 0;
+    f->go_align = f->go_align != 0;
     f->hidden = f->hidden != 0;
     f->is_opacity = fx_clamp(f->is_opacity, 0, 100);
     f->is_angle = fx_clamp(f->is_angle, -180, 180);

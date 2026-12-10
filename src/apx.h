@@ -112,7 +112,8 @@ typedef struct LayerFx {
     LONG go_on, go_opacity, go_angle, go_reverse;           /* Verlaufsueberlagerung */
     ULONG go_c0, go_c1;
     LONG hidden;                /* Effekte ausgeblendet (Hide All Effects) */
-    LONG reserve[3];
+    LONG go_align;              /* Verlauf ueber die Ebenengrenzen statt die Arbeitsflaeche */
+    LONG reserve[2];
 } LayerFx;
 #define FXINFO_V1 (15 * 4)      /* Groesse von LayerFx bis 0.7 */
 /* unter der Ebene: Schatten, Schein, Kontur; darueber (auf die Ebene begrenzt) der Rest */
@@ -133,6 +134,7 @@ typedef struct APLayer {
     LayerFx *fx;                /* Ebenenstil oder NULL */
     FxTile **fxc[FX_COUNT];     /* Zwischenspeicher der Effekte (nur Alpha) */
     BOOL fx_valid;              /* FALSE: beim naechsten Zeichnen ganz neu rechnen */
+    LONG go_box[4];             /* Rechteck des Verlaufs (x0, y0, x1, y1), von fx_update */
     Ovf *ovf;                   /* Pixel ausserhalb der Arbeitsflaeche oder NULL */
     Ovf *movf;                  /* Maske ausserhalb (0xFF000000 | Grau), fehlt: unbekannt */
     UBYTE fill;                 /* Flaechen-Deckkraft (ohne Ebenenstil) */
