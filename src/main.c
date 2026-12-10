@@ -78,6 +78,7 @@ static void after_edit(void);
 static BOOL switch_display(BOOL inwin, ULONG modeid);
 static void close_screen(void);
 static void win_resized(void);
+static char wb_err[160];         /* warum das Fenster auf der Workbench nicht ging */
 static float mv_sx, mv_sy;
 static LONG mv_dx, mv_dy;
 static char last_drawer[256] = "Work:";
@@ -2012,8 +2013,7 @@ void do_command(LONG c)
                 quit = TRUE;
                 break;
             } else
-                request("A window on the Workbench needs a Workbench\n"
-                        "on a graphics card with more than 256 colors.", "OK");
+                request(wb_err[0] ? wb_err : "The window could not be opened.", "OK");
         } else {
             ULONG id = pref_mode;
             LONG w, h;
@@ -3041,15 +3041,36 @@ static BOOL open_screen(ULONG modeid)
 
 /* Fenster auf der Workbench (Grafikkarte, mehr als 256 Farben noetig).
  * Lage und Groesse in ENV(ARC):AmiPixelShop/window ("x y b h") */
+
+/* echte Farbtiefe der Workbench: bei Grafikkarten meldet GetBitMapAttr oft 8 */
+static LONG wb_depth(struct BitMap *bm)
+{
+    if (P96Base && p96GetBitMapAttr(bm, P96BMA_ISP96))
+        return (LONG)p96GetBitMapAttr(bm, P96BMA_DEPTH);
+    if (CyberGfxBase && GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX))
+        return (LONG)GetCyberMapAttr(bm, CYBRMATTR_DEPTH);
+    return (LONG)GetBitMapAttr(bm, BMA_DEPTH);
+}
+
 static BOOL open_wbwin(void)
 {
     struct Screen *wbs;
-    LONG l, t, w, h, top, bw, bh;
+    LONG l, t, w, h, top, bw, bh, d, iw, ih;
+    ULONG big;
     char b[48];
 
-    if (!(P96Base || CyberGfxBase) || !(wbs = LockPubScreen(NULL)))
+    wb_err[0] = 0;
+    if (!(P96Base || CyberGfxBase)) {
+        strcpy(wb_err, "Picasso96 or CyberGraphX is needed for a window on the Workbench.");
         return FALSE;
-    if (GetBitMapAttr(wbs->RastPort.BitMap, BMA_DEPTH) <= 8) {
+    }
+    if (!(wbs = LockPubScreen(NULL))) {
+        strcpy(wb_err, "The Workbench screen is not open.");
+        return FALSE;
+    }
+    if ((d = wb_depth(wbs->RastPort.BitMap)) <= 8) {
+        sprintf(wb_err, "The Workbench has %ld bit (%ld colors). A window needs\n"
+                "a Workbench on a graphics card with 15 bit or more.", (long)d, 1L << d);
         UnlockPubScreen(NULL, wbs);
         return FALSE;
     }
@@ -3067,6 +3088,25 @@ static BOOL open_wbwin(void)
     if (h > wbs->Height - top) h = wbs->Height - top;
     if (w < 640) w = 640;
     if (h < 400) h = 400;
+    /* Bildpuffer (4 Byte je Pixel) muss am Stueck passen: sonst kleiner, bis 1024 x 600 */
+    big = AvailMem(MEMF_ANY | MEMF_LARGEST);
+    bw = 24;                    /* Rahmen ungefaehr; genau erst nach dem Oeffnen */
+    bh = wbs->BarHeight + 16;
+    iw = w - bw;
+    ih = h - bh;
+    while ((ULONG)iw * ih * 4 + 1024 * 1024 > big && (iw > 1024 || ih > 600)) {
+        iw = iw * 9 / 10 > 1024 ? iw * 9 / 10 : 1024;
+        ih = ih * 9 / 10 > 600 ? ih * 9 / 10 : 600;
+    }
+    if ((ULONG)iw * ih * 4 > big) {
+        sprintf(wb_err, "Not enough memory for a window: %ld x %ld needs %ld KB\n"
+                "in one block, the largest free block is %ld KB.",
+                (long)iw, (long)ih, (long)(iw * ih / 256), (long)(big / 1024));
+        UnlockPubScreen(NULL, wbs);
+        return FALSE;
+    }
+    w = iw + bw;
+    h = ih + bh;
     if (l < 0 || l + w > wbs->Width) l = wbs->Width - w > 0 ? wbs->Width - w : 0;
     if (t < top || t + h > wbs->Height) t = wbs->Height - h > top ? wbs->Height - h : top;
     win = OpenWindowTags(NULL,
@@ -3081,8 +3121,10 @@ static BOOL open_wbwin(void)
                   IDCMP_NEWSIZE | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK,
         TAG_DONE);
     UnlockPubScreen(NULL, wbs);
-    if (!win)
+    if (!win) {
+        sprintf(wb_err, "The window (%ld x %ld) could not be opened.", (long)w, (long)h);
         return FALSE;
+    }
     gfx_inwin = TRUE;
     gfx_ox = win->BorderLeft;
     gfx_oy = win->BorderTop;
@@ -3095,7 +3137,9 @@ static BOOL open_wbwin(void)
     SH = win->Height - bh;
     if (SW > 2560) SW = 2560;
     if (SH > 1600) SH = 1600;
-    bb = AllocVec(SW * SH * 4, MEMF_ANY);
+    if (!(bb = AllocVec(SW * SH * 4, MEMF_ANY)))
+        sprintf(wb_err, "Not enough memory for a %ld x %ld window (%ld KB).",
+                (long)SW, (long)SH, (long)(SW * SH / 256));
     return bb != NULL;
 }
 
@@ -3487,6 +3531,14 @@ static int app_main(int argc, char **argv)
     ui_draw_all();
     view_flush();
     ui_menus_attach();
+    if (pref_winmode && !gfx_inwin && wb_err[0]) {
+        /* Fenster ging nicht: eigener Bildschirm, Grund in der Statuszeile */
+        char *q;
+        for (q = wb_err; *q; q++)
+            if (*q == '\n')
+                *q = ' ';
+        status_message(wb_err);
+    }
     if (loadpath && !strcasecmp(loadpath, "BLITTEST")) {
         blit_test();
         quit = TRUE;
