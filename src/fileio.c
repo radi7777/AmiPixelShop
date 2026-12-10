@@ -60,6 +60,8 @@ struct Library *DataTypesBase;
 #define TAG_TMAT 0x544D4154 /* "TMAT": Transformation einer Textebene: LONG m[4] (16.16) */
 #define TAG_GUID 0x47554944 /* "GUID": Hilfslinien: n, dann n * (Lage, senkrecht) */
 #define TAG_GENI 0x47454E49 /* "GENI": generative Ebene: ULONG mode, Prompt (UTF-8, 0-terminiert) */
+#define TAG_SMRT 0x534D5254 /* "SMRT": Smart-Objekt: float sm[6], w, h, share (Ebene mit demselben
+                             * Original oder -1), type (0 Datei, 1 zlib(ARGB vormult.)), Laenge, Daten */
 
 /* Kachel -> 4 Kanalebenen mit Differenzfilter */
 static void tile_encode(const ULONG *px, UBYTE *out)
@@ -333,6 +335,39 @@ static BOOL write_chunks(BPTR fh, Doc *d, Layer *l)
     if ((l->fill != 255 || l->lock) &&
         (!wr32(fh, TAG_FLLK) || !wr32(fh, 8) || !wr32(fh, l->fill) || !wr32(fh, l->lock)))
         return FALSE;
+    if (l->smart) {
+        SmartSrc *sm = l->smart;
+        LONG share = -1, j, me = 0, dlen = 0, type = 0;
+        unsigned char *comp = NULL;
+        const UBYTE *data = NULL;
+        int clen = 0;
+        BOOL ok;
+        for (j = 0; j < d->nlayers && d->layers[j] != l; j++)
+            ;
+        me = j;
+        for (j = 0; j < me && share < 0; j++)
+            if (d->layers[j]->smart == sm)
+                share = j;
+        if (share < 0) {
+            if (sm->enc) {
+                data = sm->enc;
+                dlen = sm->enclen;
+            } else {
+                const ULONG *px = smart_get_pixels(sm);
+                if (!px || !(comp = stbi_zlib_compress((unsigned char *)px, sm->w * sm->h * 4, &clen, 8)))
+                    return FALSE;
+                data = comp;
+                dlen = clen;
+                type = 1;
+            }
+        }
+        ok = wr32(fh, TAG_SMRT) && wr32(fh, 24 + 20 + dlen) && wr(fh, l->sm, 24) && wr32(fh, sm->w) &&
+             wr32(fh, sm->h) && wr32(fh, share) && wr32(fh, type) && wr32(fh, dlen) && (!dlen || wr(fh, data, dlen));
+        if (comp)
+            free(comp);
+        if (!ok)
+            return FALSE;
+    }
     /* LFX in der Groesse bis 0.7 (aeltere Versionen lesen ihn weiter), der Rest in LFX2 */
     if (l->fx && (!wr32(fh, TAG_LFX) || !wr32(fh, FXINFO_V1) || !wr(fh, l->fx, FXINFO_V1) ||
                   !wr32(fh, TAG_LFX2) || !wr32(fh, sizeof(LayerFx) - FXINFO_V1) ||
@@ -421,6 +456,50 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
             free(raw);
         } else if (tag == TAG_CLIP && len == 0) {
             l->clip = 1;
+        } else if (tag == TAG_SMRT && len >= 44) {
+            ULONG v[5];
+            float m[6];
+            SmartSrc *sm = NULL;
+            LONG me;
+            if (!rd(fh, m, 24) || !rd(fh, v, 20) || v[4] != len - 44)
+                break;
+            for (me = 0; me < d->nlayers && d->layers[me] != l; me++)
+                ;
+            if ((LONG)v[2] >= 0) {
+                if ((LONG)v[2] < me)
+                    sm = d->layers[v[2]]->smart;
+            } else if (v[0] >= 1 && v[1] >= 1 && v[0] <= 16000 && v[1] <= 16000 && v[4] > 0 && v[4] < 0x10000000) {
+                UBYTE *data = AllocVec(v[4], MEMF_ANY);
+                if (!data)
+                    Seek(fh, v[4], OFFSET_CURRENT);     /* ohne Speicher: bleibt Pixelebene */
+                else if (!rd(fh, data, v[4])) {
+                    FreeVec(data);
+                    break;
+                } else if (v[3] == 0) {
+                    if ((sm = smart_from_file(data, v[4])) && (sm->w != (LONG)v[0] || sm->h != (LONG)v[1])) {
+                        smart_ref(sm);
+                        smart_unref(sm);
+                        sm = NULL;
+                    }
+                } else {
+                    int rawlen = 0;
+                    char *raw = stbi_zlib_decode_malloc_guesssize((char *)data, v[4], v[0] * v[1] * 4, &rawlen);
+                    ULONG *px;
+                    FreeVec(data);
+                    if (raw && rawlen == (int)(v[0] * v[1] * 4) && (px = AllocVec(rawlen, MEMF_ANY))) {
+                        CopyMem(raw, px, rawlen);
+                        if (!(sm = smart_new(v[0], v[1], NULL, 0, px)))
+                            FreeVec(px);
+                    }
+                    if (raw)
+                        free(raw);
+                }
+            } else
+                Seek(fh, v[4], OFFSET_CURRENT);
+            if (sm) {
+                smart_set(l, sm);
+                memcpy(l->sm, m, sizeof(m));
+            }
         } else if (tag == TAG_GENI && len >= 8 && len <= 4 + 200) {
             ULONG mode;
             GenInfo *g = AllocVec(sizeof(GenInfo), MEMF_ANY | MEMF_CLEAR);

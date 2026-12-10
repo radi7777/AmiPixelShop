@@ -697,7 +697,7 @@ BOOL transform_begin(void)
         status_message("The selected area is empty");
         return FALSE;
     }
-    tf_text = doc->layers[doc->active]->text && !doc->hassel;
+    tf_text = (doc->layers[doc->active]->text || doc->layers[doc->active]->smart) && !doc->hassel;
     if (!tf_text)
         doc_rasterize_text(doc->layers[doc->active]);
     doc_cache_below(doc->active);   /* Unterbau aendert sich beim Ziehen nicht */
@@ -1004,13 +1004,16 @@ void transform_apply(void)
     }
     ta_remember();
     if (tf_text && tf_mode == TM_AFFINE) {
-        /* Text: Vorschau verwerfen, Abbildung auf Anker und Matrix, neu rendern */
+        /* Text / Smart-Objekt: Vorschau verwerfen, Abbildung in die Matrix, neu rendern */
         float c = cosf(tang), s = sinf(tang), L[4];
         float sx = fx0 + fw * 0.5f, sy = fy0 + fh * 0.5f, dx = tcx, dy = tcy;
         Layer *l = tf_layer;
         L[0] = c * tsx; L[1] = -s * tsy; L[2] = s * tsx; L[3] = c * tsy;
         transform_cancel();
-        text_transform(l, L, sx, sy, dx, dy, "Free Transform");
+        if (l->text)
+            text_transform(l, L, sx, sy, dx, dy, "Free Transform");
+        else
+            smart_transform(l, L, sx, sy, dx, dy, "Free Transform");
         return;
     }
     if (tf_text)
@@ -1074,6 +1077,16 @@ void transform_cancel(void)
 void transform_quick(float sx, float sy, float ang)
 {
     Layer *l = doc->layers[doc->active];
+    if (l->smart && !doc->hassel) {
+        /* Smart-Objekt bleibt erhalten: um die Mitte des Umrisses */
+        /* Mitte des ganzen Objekts (auch was ueber den Rand ragt) */
+        float c = cosf(ang), s = sinf(ang), L[4];
+        float hw = l->smart->w * 0.5f, hh = l->smart->h * 0.5f;
+        float mx = l->sm[0] * hw + l->sm[1] * hh + l->sm[2], my = l->sm[3] * hw + l->sm[4] * hh + l->sm[5];
+        L[0] = c * sx; L[1] = -s * sy; L[2] = s * sx; L[3] = c * sy;
+        smart_transform(l, L, mx, my, mx, my, "Transform");
+        return;
+    }
     if (l->text && !doc->hassel) {
         /* Text bleibt Text: um die Mitte des Umrisses */
         TextInfo *t = l->text;

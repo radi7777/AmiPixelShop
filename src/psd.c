@@ -247,6 +247,10 @@ typedef struct {
     LONG fill_cmd;              /* Fuellebene: CMD_FILL_SOLID/GRAD, Werte in adj_v */
     BOOL vmask;                 /* Vektormaske (Formebene) */
     BOOL full;                  /* Korrektur vollstaendig in ax (statt adj_v) */
+    Layer *lay;                 /* angelegte Ebene */
+    char suid[64];              /* Smart-Objekt (PlLd): Kennung des Originals */
+    float sq[8];                /* Ecken des Originals im Dokument: oben links, oben rechts, unten rechts, unten links */
+    BOOL plcd;                  /* PlLd gelesen, affin und ohne Verkruemmung */
     AdjInfo ax;
     BOOL pattern;               /* Musterfuellung */
 } Rec;
@@ -745,6 +749,87 @@ static BOOL put_mask(Doc *d, Layer *l, const UBYTE *m, Rec *rc)
     return TRUE;
 }
 
+static void d_none(void *ctx, const ULONG *path, const LONG *li, LONG depth, ULONG key, double v, ULONG e)
+{
+}
+
+/* Globale Bloecke hinter den Ebenen: eingebettete Originale (lnk2/lnkD/lnk3, liFD) den
+ * Smart-Objekt-Ebenen geben. Fehler hier lassen die Ebenen einfach Pixelebenen. */
+static void smart_blocks(Rd *r, Rec *rec, LONG nl, LONG liend, LONG lmend)
+{
+    LONG i, need = 0;
+    for (i = 0; i < nl; i++)
+        need += rec[i].plcd && rec[i].lay && rec[i].lay->kind == LK_PIXEL;
+    if (!need)
+        return;
+    seek_to(r, liend);
+    skip(r, u32(r));            /* globale Maskeninfo */
+    while (tell(r) + 12 <= lmend && !r->bad) {
+        ULONG sig = u32(r), key = u32(r), len = u32(r);
+        LONG bend = tell(r) + len;
+        if (sig != K('8','B','I','M') && sig != K('8','B','6','4'))
+            break;
+        if (key == K('l','n','k','2') || key == K('l','n','k','D') || key == K('l','n','k','3')) {
+            while (tell(r) + 16 <= bend && !r->bad) {
+                ULONG hi = u32(r), ilen = u32(r), type, n, q, dhi, dlen;
+                LONG iend = tell(r) + ilen;
+                char uid[64];
+                if (hi || iend > bend)
+                    break;
+                type = u32(r);
+                u32(r);                         /* Version */
+                n = u8(r);
+                for (q = 0; q < n; q++) {
+                    ULONG c = u8(r);
+                    if (q < sizeof(uid) - 1)
+                        uid[q] = (char)c;
+                }
+                uid[n < sizeof(uid) - 1 ? n : sizeof(uid) - 1] = 0;
+                skip(r, u32(r) * 2);            /* Dateiname */
+                u32(r); u32(r);                 /* Dateityp, Ersteller */
+                dhi = u32(r);
+                dlen = u32(r);
+                if (u8(r)) {                    /* Deskriptor zum Oeffnen */
+                    u32(r);
+                    d_parse(r, d_none, NULL);
+                }
+                if (type == K('l','i','F','D') && !dhi && dlen > 0 && tell(r) + (LONG)dlen <= iend && !r->bad) {
+                    BOOL used = FALSE;
+                    for (i = 0; i < nl && !used; i++)
+                        used = rec[i].plcd && rec[i].lay && !strcmp(rec[i].suid, uid);
+                    if (used) {
+                        UBYTE *data = AllocVec(dlen, MEMF_ANY);
+                        SmartSrc *s = NULL;
+                        if (data && rd_bytes(r, data, dlen))
+                            s = smart_from_file(data, dlen);
+                        else if (data)
+                            FreeVec(data);
+                        for (i = 0; s && i < nl; i++) {
+                            Rec *rc = &rec[i];
+                            Layer *l = rc->lay;
+                            if (!rc->plcd || !l || l->kind != LK_PIXEL || strcmp(rc->suid, uid))
+                                continue;
+                            smart_set(l, s);
+                            l->sm[0] = (rc->sq[2] - rc->sq[0]) / s->w;
+                            l->sm[3] = (rc->sq[3] - rc->sq[1]) / s->w;
+                            l->sm[1] = (rc->sq[6] - rc->sq[0]) / s->h;
+                            l->sm[4] = (rc->sq[7] - rc->sq[1]) / s->h;
+                            l->sm[2] = rc->sq[0];
+                            l->sm[5] = rc->sq[1];
+                        }
+                        if (s && !s->refs) {    /* keine Ebene genommen */
+                            smart_ref(s);
+                            smart_unref(s);
+                        }
+                    }
+                }
+                seek_to(r, (iend + 3) & ~3);
+            }
+        }
+        seek_to(r, (bend + 3) & ~3);
+    }
+}
+
 static Doc *parse(Rd *r, char *err)
 {
     ULONG w, h, depth, mode, lmlen, lilen;
@@ -865,6 +950,41 @@ static Doc *parse(Rd *r, char *err)
                 break;
             if (key == K('l','u','n','i'))
                 utf16_name(r, rc->name, sizeof(rc->name));
+            else if (key == K('P','l','L','d') && len >= 100 && len < 65536) {
+                /* Smart-Objekt: Kennung, Ecken; Verkruemmung nur "warpNone" */
+                if (u32(r) == K('p','l','c','L') && u32(r) == 3) {
+                    ULONG n = u8(r), q;
+                    UBYTE *rest;
+                    LONG rl;
+                    for (q = 0; q < n; q++) {
+                        ULONG c = u8(r);
+                        if (q < sizeof(rc->suid) - 1)
+                            rc->suid[q] = (char)c;
+                    }
+                    rc->suid[n < sizeof(rc->suid) - 1 ? n : sizeof(rc->suid) - 1] = 0;
+                    u32(r); u32(r); u32(r); u32(r);     /* Seite, Seiten, Glaettung, Art */
+                    for (q = 0; q < 8; q++)
+                        rc->sq[q] = (float)d_double(r);
+                    rl = nx - tell(r);
+                    if (rl > 0 && (rest = AllocVec(rl + 1, MEMF_ANY))) {
+                        LONG a, warp_none = FALSE;
+                        rd_bytes(r, rest, rl);
+                        for (a = 0; a + 9 <= rl; a++)
+                            if (!memcmp(rest + a, "warpStyle", 9)) {
+                                LONG b;
+                                for (b = a + 9; b + 8 <= rl && b < a + 40; b++)
+                                    if (!memcmp(rest + b, "warpNone", 8))
+                                        warp_none = TRUE;
+                                break;
+                            }
+                        FreeVec(rest);
+                        /* Parallelogramm: oben links + unten rechts = oben rechts + unten links */
+                        rc->plcd = warp_none && rc->suid[0] &&
+                                   fabsf(rc->sq[0] + rc->sq[4] - rc->sq[2] - rc->sq[6]) < 0.5f &&
+                                   fabsf(rc->sq[1] + rc->sq[5] - rc->sq[3] - rc->sq[7]) < 0.5f;
+                    }
+                }
+            }
             else if (key == K('l','s','c','t') || key == K('l','s','d','k')) {
                 rc->section = u32(r);
                 if (len >= 12) {
@@ -1196,6 +1316,7 @@ static Doc *parse(Rd *r, char *err)
             strcpy(l->name, "(Adjustment) ");
             strncat(l->name, rc->name, 31 - strlen(l->name));
         }
+        rc->lay = l;
         if (rc->has_fx && l->kind == LK_PIXEL && (l->fx = AllocVec(sizeof(LayerFx), MEMF_ANY))) {
             *l->fx = rc->fx;
             fx_sanitize(l->fx);
@@ -1250,6 +1371,7 @@ static Doc *parse(Rd *r, char *err)
                 goto nomem;
         }
     }
+    smart_blocks(r, rec, nl, liend, lmend);
     FreeVec(rec);
     FreeVec(row);
     d->active = d->nlayers - 1;

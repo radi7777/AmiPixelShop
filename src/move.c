@@ -420,9 +420,9 @@ gfail:
     mv_layer = doc->layers[doc->active];
     mv_float = doc->hassel;
     mv_text_undo = NULL;
-    if (mv_layer->text) {
+    if (mv_layer->text || mv_layer->smart) {
         if (mv_float)
-            doc_rasterize_text(mv_layer);   /* Teil eines Textes: wird zu Pixeln */
+            doc_rasterize_text(mv_layer);   /* Teil eines Textes / Smart-Objekts: wird zu Pixeln */
         else
             mv_text_undo = undo_begin_struct("Move");
     }
@@ -723,6 +723,10 @@ void move_end(void)
         LONG k;
         for (k = 0; k < nslot; k++) {
             TextInfo *t = slot[k].l->text;
+            if (slot[k].l->smart) {
+                slot[k].l->sm[2] += cur_dx;
+                slot[k].l->sm[5] += cur_dy;
+            }
             if (t && (cur_dx || cur_dy)) {
                 t->x += cur_dx; t->y += cur_dy;
                 t->bx0 += cur_dx; t->bx1 += cur_dx;
@@ -750,10 +754,16 @@ void move_end(void)
         /* Textebene: Grundlinie mitverschieben, Kacheln und Text in einem Eintrag */
         u = mv_text_undo;
         u->layer = mv_layer;
-        mv_layer->text->x += cur_dx;
-        mv_layer->text->y += cur_dy;
-        mv_layer->text->bx0 += cur_dx; mv_layer->text->bx1 += cur_dx;
-        mv_layer->text->by0 += cur_dy; mv_layer->text->by1 += cur_dy;
+        if (mv_layer->text) {
+            mv_layer->text->x += cur_dx;
+            mv_layer->text->y += cur_dy;
+            mv_layer->text->bx0 += cur_dx; mv_layer->text->bx1 += cur_dx;
+            mv_layer->text->by0 += cur_dy; mv_layer->text->by1 += cur_dy;
+        }
+        if (mv_layer->smart) {      /* Smart-Objekt: Abbildung mitverschieben */
+            mv_layer->sm[2] += cur_dx;
+            mv_layer->sm[5] += cur_dy;
+        }
         mv_text_undo = NULL;
     } else
         u = undo_begin(mv_layer, "Move");

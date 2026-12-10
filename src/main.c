@@ -2758,6 +2758,16 @@ void do_command(LONG c)
         doc_rasterize_text(doc->layers[doc->active]);
         after_edit();
         break;
+    case CMD_RASTER_SMART:
+        finish_interaction();
+        smart_rasterize(doc->layers[doc->active]);
+        after_edit();
+        break;
+    case CMD_SMART_CONVERT:
+        finish_interaction();
+        smart_convert(doc->layers[doc->active]);
+        after_edit();
+        break;
     case CMD_FLATTEN:
         doc_flatten();
         after_edit();
@@ -3644,6 +3654,75 @@ static int app_main(int argc, char **argv)
 
     if (argc == 2 && !strcasecmp(argv[1], "NETTEST")) {
         net_test();
+        cleanup();
+        return RETURN_OK;
+    }
+
+    /* Test: AmiPixelShop SMARTTEST ein.psd aus.png - Smart-Objekte aus dem Original neu rechnen */
+    if (argc == 4 && !strcasecmp(argv[1], "SMARTTEST")) {
+        char err[80];
+        ULONG t0, t1;
+        LONG i, ns = 0;
+        pixel_init();
+        if (!(doc = file_load(argv[2], err))) {
+            Printf("Load failed: %s\n", (ULONG)err);
+            cleanup();
+            return RETURN_ERROR;
+        }
+        t0 = now_us();
+        for (i = 0; i < doc->nlayers; i++)
+            if (doc->layers[i]->smart) {
+                Layer *l = doc->layers[i];
+                ULONG a0 = now_us(), a1;
+                smart_get_pixels(l->smart);
+                a1 = now_us();
+                if (!smart_render(doc, l, NULL))
+                    Printf("render failed: %s\n", (ULONG)l->name);
+                Printf("decode %ld ms, render %ld ms\n", (a1 - a0) / 1000, (now_us() - a1) / 1000);
+                if (0)
+                    Printf("render failed: %s\n", (ULONG)l->name);
+                Printf("%s: %ld x %ld  %ld/1000 %ld/1000 %ld/1000 %ld/1000 @ %ld,%ld\n", (ULONG)l->name,
+                       l->smart->w, l->smart->h, (LONG)(l->sm[0] * 1000), (LONG)(l->sm[1] * 1000),
+                       (LONG)(l->sm[3] * 1000), (LONG)(l->sm[4] * 1000), (LONG)l->sm[2], (LONG)l->sm[5]);
+                ns++;
+            }
+        t1 = now_us();
+        Printf("%ld smart objects re-rendered in %ld ms\n", ns, (t1 - t0) / 1000);
+        doc_mark_all_dirty();
+        doc_process_dirty();
+        if (!file_save(doc, argv[3], err))
+            Printf("Save failed: %s\n", (ULONG)err);
+        /* verkleinern und wieder vergroessern: muss scharf bleiben; dann 2x Undo */
+        for (i = 0; i < doc->nlayers; i++)
+            if (doc->layers[i]->smart) {
+                static const float a[4] = { 0.25f, 0, 0, 0.25f }, b[4] = { 4.0f, 0, 0, 4.0f };
+                Layer *l = doc->layers[i];
+                float cx = doc->w * 0.5f, cy = doc->h * 0.5f;
+                ULONG a0 = now_us();
+                extern ULONG smart_t_render, smart_t_mask;
+                smart_transform(l, a, cx, cy, cx, cy, "Scale");
+                Printf("  25%%: render %ld ms, mask %ld ms\n", smart_t_render / 1000, smart_t_mask / 1000);
+                smart_transform(l, b, cx, cy, cx, cy, "Scale");
+                Printf("  400%%: render %ld ms, mask %ld ms\n", smart_t_render / 1000, smart_t_mask / 1000);
+                Printf("%s: 25%% + 400%% in %ld ms\n", (ULONG)l->name, (now_us() - a0) / 1000);
+            }
+        doc_mark_all_dirty();
+        doc_process_dirty();
+        {
+            char p2[256];
+            sprintf(p2, "%s.rt.png", argv[3]);
+            file_save(doc, p2, err);
+        }
+        {
+            char p2[256];
+            LONG k;
+            for (k = 0; k < 2 * ns; k++)
+                undo_step();
+            doc_process_dirty();
+            sprintf(p2, "%s.undo.png", argv[3]);
+            file_save(doc, p2, err);
+            Printf("undo: smart %s\n", (ULONG)(doc->layers[doc->nlayers - 1]->smart ? "kept" : "LOST"));
+        }
         cleanup();
         return RETURN_OK;
     }

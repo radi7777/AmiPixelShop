@@ -161,6 +161,7 @@ void layer_free(Layer *l, Doc *d)
     FreeVec(l->tiles);
     if (l->mask)
         mask_free(l->mask, d);
+    smart_set(l, NULL);
     if (l->text)
         FreeVec(l->text);
     fx_free_cache(l, d);
@@ -372,6 +373,8 @@ static Layer *clone_layer(Layer *src, const char *name)
         *l->fx = *src->fx;
     l->ovf = ovf_clone(src->ovf);
     l->movf = ovf_clone(src->movf);
+    smart_set(l, src->smart);   /* Original wird geteilt */
+    memcpy(l->sm, src->sm, sizeof(l->sm));
     l->fill = src->fill;
     l->lock = src->lock;
     l->kind = src->kind;
@@ -1470,6 +1473,9 @@ static void state_capture(LayerState *st)
         st->mode[i] = l->mode;
         st->mask[i] = l->mask;
         st->mask_black[i] = l->mask_black;
+        st->smart[i] = l->smart;
+        smart_ref(l->smart);    /* der Zustand haelt das Original fest */
+        memcpy(st->sm[i], l->sm, sizeof(l->sm));
         st->mask_on[i] = l->mask_on;
         st->has_text[i] = l->text != NULL;
         if (l->text)
@@ -1503,6 +1509,8 @@ static void state_restore(const LayerState *st)
         l->mode = st->mode[i];
         l->mask = st->mask[i];
         l->mask_black = st->mask_black[i];
+        smart_set(l, st->smart[i]);
+        memcpy(l->sm, st->sm[i], sizeof(l->sm));
         l->mask_on = st->mask_on[i];
         if (st->has_text[i]) {
             if (!l->text)
@@ -1552,6 +1560,7 @@ static BOOL state_equal(const LayerState *a, const LayerState *b)
     for (i = 0; i < a->n; i++)
         if (a->l[i] != b->l[i] || a->opacity[i] != b->opacity[i] || a->mode[i] != b->mode[i] ||
             a->mask[i] != b->mask[i] || a->mask_on[i] != b->mask_on[i] || a->mask_black[i] != b->mask_black[i] ||
+            a->smart[i] != b->smart[i] || memcmp(a->sm[i], b->sm[i], sizeof(a->sm[i])) ||
             a->has_text[i] != b->has_text[i] || memcmp(a->name[i], b->name[i], 32) ||
             (a->has_text[i] && memcmp(&a->text[i], &b->text[i], sizeof(TextInfo))) ||
             a->has_fx[i] != b->has_fx[i] || a->fill[i] != b->fill[i] || a->lock[i] != b->lock[i] ||
@@ -1640,8 +1649,14 @@ static void free_chain(UndoRec *chain)
                 FreeVec(r->tiles[i]);
         if (r->idx) FreeVec(r->idx);
         if (r->tiles) FreeVec(r->tiles);
-        if (r->before) FreeVec(r->before);
-        if (r->after) FreeVec(r->after);
+        for (k = 0; k < 2; k++) {
+            LayerState *st = k ? r->after : r->before;
+            if (st) {
+                for (i = 0; i < st->n; i++)
+                    smart_unref(st->smart[i]);
+                FreeVec(st);
+            }
+        }
         if (r->ovf) FreeVec(r->ovf);
         if (r->path) FreeVec(r->path);
         FreeVec(r);
@@ -1714,7 +1729,10 @@ UndoRec *undo_begin_path(const char *name)
 
 UndoRec *undo_begin_target(const char *name)
 {
-    UndoRec *u = undo_begin(doc_target_layer(), name);
+    UndoRec *u;
+    if (!doc_target_is_mask())
+        smart_rasterize(doc_target_layer());    /* Sicherheitsnetz: Pixel aendern sich */
+    u = undo_begin(doc_target_layer(), name);
     if (u)
         u->on_mask = doc_target_is_mask();
     return u;
@@ -2068,6 +2086,7 @@ void doc_mask_apply(void)
     if (!l->mask)
         return;
     u = undo_begin_struct("Apply Layer Mask");
+    smart_set(l, NULL);         /* Pixel aendern sich: Smart-Objekt wird gerastert */
     if (u)
         u->layer = l;
     for (i = 0; i < n; i++) {
@@ -2104,6 +2123,7 @@ void doc_mask_toggle(void)
 void doc_rasterize_text(Layer *l)
 {
     UndoRec *u;
+    smart_rasterize(l);         /* Smart-Objekt: Pixel werden veraendert */
     if (!l || !l->text)
         return;
     u = undo_begin_struct("Rasterize Type");

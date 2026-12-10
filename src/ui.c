@@ -140,7 +140,8 @@ static const MenuItem m_arrange[] = {
     { "Send Backward", "Ctrl+[", CMD_LAYER_DOWN }, { "Send to Back", "Shift+Ctrl+[", CMD_LAYER_BOTTOM }, END };
 static const MenuItem m_ldel[] = {
     { "Layer", "", CMD_LAYER_DEL }, { "Hidden Layers", "", CMD_LAYER_DEL_HIDDEN }, END };
-static const MenuItem m_lraster[] = { { "Type", "", CMD_RASTERIZE }, END };
+static const MenuItem m_lraster[] = { { "Type", "", CMD_RASTERIZE }, { "Smart Object", "", CMD_RASTER_SMART }, END };
+static const MenuItem m_lsmart[] = { { "Convert to Smart Object", "", CMD_SMART_CONVERT }, END };
 static const MenuItem m_align[] = {
     { "Top Edges", "", CMD_ALIGN0 }, { "Vertical Centers", "", CMD_ALIGN0 + 1 }, { "Bottom Edges", "", CMD_ALIGN0 + 2 }, SEP,
     { "Left Edges", "", CMD_ALIGN0 + 3 }, { "Horizontal Centers", "", CMD_ALIGN0 + 4 }, { "Right Edges", "", CMD_ALIGN0 + 5 }, END };
@@ -156,7 +157,7 @@ static const MenuItem m_layer[] = {
     SUB("New Fill Layer", m_nfill), SUB("New Adjustment Layer", m_nadj),
     { "Layer Content Options...", "", CMD_ADJ_EDIT }, SEP,
     SUB("Layer Mask", m_lmask), { "Remove Background", "", CMD_REMOVE_BG },
-    SUB("Rasterize", m_lraster), SEP,
+    SUB("Smart Objects", m_lsmart), SUB("Rasterize", m_lraster), SEP,
     { "Create/Release Clipping Mask", "Alt+Ctrl+G", CMD_CLIP_TOGGLE }, SEP,
     { "Group Layers", "Ctrl+G", CMD_GROUP }, { "Ungroup Layers", "Shift+Ctrl+G", CMD_UNGROUP }, SEP,
     SUB("Arrange", m_arrange), SUB("Align", m_align), SUB("Distribute", m_dist), SEP,
@@ -1983,6 +1984,12 @@ static void draw_layers_tab(LONG y)
                 draw_text_thumb(px + 36 + ind, ry + 4);
             else
                 draw_thumb(l, px + 36 + ind, ry + 4);
+            if (l->smart) {         /* Smart-Objekt: Blatt-Symbol unten rechts im Vorschaubild */
+                LONG sx = px + 36 + ind + 19, sy = ry + 4 + 19;
+                fill(sx, sy, 10, 10, 0xFFE8E8E8);
+                frame(sx, sy, 10, 10, 0xFF303030);
+                fill(sx + 2, sy + 5, 6, 3, 0xFF303030);
+            }
             if (l->mask) {
                 draw_mask_thumb(l, px + 78 + ind, ry + 4);
                 if (!l->mask_unlink) {      /* Kette: Maske mit Ebene verknuepft */
@@ -2522,7 +2529,7 @@ static LONG pr_layout(LONG y0, BOOL draw)
     } else {
         LONG bx0, by0, bx1, by1;
         if (draw) {
-            text_bold(x, y, "Pixel Layer", COL_TEXT);
+            text_bold(x, y, l->smart ? "Smart Object" : "Pixel Layer", COL_TEXT);
             if (layer_bounds(l, &bx0, &by0, &bx1, &by1)) {
                 sprintf(buf, "X: %ld  Y: %ld", (long)bx0, (long)by0);
                 text(x, y + 22, buf, COL_DIM);
@@ -2948,6 +2955,10 @@ static BOOL cmd_enabled(LONG c)
         return l->mask != NULL && l->kind == LK_PIXEL;
     case CMD_RASTERIZE:
         return l->text != NULL;
+    case CMD_RASTER_SMART:
+        return l->smart != NULL;
+    case CMD_SMART_CONVERT:
+        return l->kind == LK_PIXEL && !l->text && !l->smart;
     case CMD_UNGROUP: case CMD_MERGE_GROUP:
         return l->kind == LK_GROUP;
     case CMD_ADJ_EDIT:

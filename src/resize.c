@@ -296,6 +296,32 @@ static Doc *build(Doc *s, LONG nw, LONG nh, BOOL scale, LONG ox, LONG oy)
             l->fx->sa_size = (LONG)(l->fx->sa_size * k + 0.5f);
             fx_sanitize(l->fx);
         }
+        /* Smart-Objekt bleibt erhalten: Abbildung mitnehmen; skaliert/gedreht aus dem
+         * Original neu rechnen (schaerfer als die umgerechneten Pixel) */
+        if (sl->smart) {
+            float A[6], *m = sl->sm;
+            if (rot_on) {
+                float fx = rot_fh ? -1.0f : 1.0f, fy = rot_fv ? -1.0f : 1.0f;
+                A[0] = fx * rot_c; A[1] = -fx * rot_s; A[3] = fy * rot_s; A[4] = fy * rot_c;
+                A[2] = nw * 0.5f - (A[0] * s->w * 0.5f + A[1] * s->h * 0.5f);
+                A[5] = nh * 0.5f - (A[3] * s->w * 0.5f + A[4] * s->h * 0.5f);
+            } else if (scale) {
+                A[0] = kx; A[1] = 0.0f; A[2] = 0.0f;
+                A[3] = 0.0f; A[4] = ky; A[5] = 0.0f;
+            } else {
+                A[0] = 1.0f; A[1] = 0.0f; A[2] = (float)ox;
+                A[3] = 0.0f; A[4] = 1.0f; A[5] = (float)oy;
+            }
+            smart_set(l, sl->smart);
+            l->sm[0] = A[0] * m[0] + A[1] * m[3];
+            l->sm[1] = A[0] * m[1] + A[1] * m[4];
+            l->sm[2] = A[0] * m[2] + A[1] * m[5] + A[2];
+            l->sm[3] = A[3] * m[0] + A[4] * m[3];
+            l->sm[4] = A[3] * m[1] + A[4] * m[4];
+            l->sm[5] = A[3] * m[2] + A[4] * m[5] + A[5];
+            if ((scale || (rot_on && !rot_exact)) && !smart_render(d, l, NULL))
+                smart_set(l, NULL);     /* kein Speicher fuers Original: bleibt Pixelebene */
+        }
         /* Text bleibt editierbar; gedreht/gespiegelt: Anker und Matrix mitnehmen */
         if (sl->text && (l->text = AllocVec(sizeof(TextInfo), MEMF_ANY))) {
             TextInfo *t = l->text;

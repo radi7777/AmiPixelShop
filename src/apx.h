@@ -123,6 +123,15 @@ enum { FX_SHADOW, FX_GLOW, FX_STROKE, FX_GRADOV, FX_COLOROV, FX_SATIN, FX_IGLOW,
 #define FX_UNDER 3
 extern const UBYTE fx_mode[FX_COUNT];   /* Mischmodus je Effekt */
 
+/* Smart-Objekt: Originalbild (Datei und/oder entpackt), von Ebenen und Undo geteilt */
+typedef struct SmartSrc {
+    LONG refs;
+    LONG w, h;
+    UBYTE *enc;                 /* Originaldatei (PNG, JPEG, ...) oder NULL */
+    LONG enclen;
+    ULONG *px;                  /* entpackt, vormultipliziert ARGB, oder NULL */
+} SmartSrc;
+
 typedef struct APLayer {
     Tile **tiles;               /* tw*th Zeiger, NULL = leer */
     UBYTE opacity;
@@ -152,6 +161,8 @@ typedef struct APLayer {
     UBYTE picked;               /* im Ebenen-Panel mit ausgewaehlt (nur Bedienung) */
     UBYTE mask_unlink;          /* 0: Maske bewegt sich mit der Ebene (Kette) */
     struct GenInfo *gen;        /* generative Ebene (KI): Prompt und Varianten, sonst NULL */
+    SmartSrc *smart;            /* Smart-Objekt: Original, sonst NULL */
+    float sm[6];                /* Original -> Dokument: x = sm0*u + sm1*v + sm2, y = sm3*u + sm4*v + sm5 */
 } Layer;
 
 /* Generative Ebene: Prompt und Varianten (nur der Prompt wird gespeichert) */
@@ -382,6 +393,8 @@ typedef struct LayerState {
     UBYTE has_adj[MAX_LAYERS], clip[MAX_LAYERS];
     AdjInfo adj[MAX_LAYERS];
     LayerFx fx[MAX_LAYERS];
+    SmartSrc *smart[MAX_LAYERS];
+    float sm[MAX_LAYERS][6];
 } LayerState;
 
 typedef struct UndoRec {
@@ -517,6 +530,17 @@ BOOL text_begin_box(LONG x, LONG y, LONG w, LONG h);
 void text_box_preview(LONG x0, LONG y0, LONG x1, LONG y1);
 Layer *text_layer_at(LONG x, LONG y);
 BOOL text_transform(Layer *l, const float *L, float sx, float sy, float dx, float dy, const char *undo_name);
+/* smart.c */
+SmartSrc *smart_new(LONG w, LONG h, UBYTE *enc, LONG enclen, ULONG *px);
+SmartSrc *smart_from_file(UBYTE *enc, LONG len);
+void smart_ref(SmartSrc *s);
+void smart_unref(SmartSrc *s);
+void smart_set(Layer *l, SmartSrc *s);
+BOOL smart_render(Doc *d, Layer *l, struct UndoRec *u);
+BOOL smart_transform(Layer *l, const float *L, float sx, float sy, float dx, float dy, const char *name);
+void smart_rasterize(Layer *l);
+BOOL smart_convert(Layer *l);
+const ULONG *smart_get_pixels(SmartSrc *s);
 void text_commit(void);
 void text_cancel(void);
 void text_key_char(UBYTE c);
@@ -898,6 +922,7 @@ enum {
     CMD_TF_AGAIN, CMD_TF_SCALE, CMD_TF_ROTATE, CMD_TF_SKEW,
     CMD_FILL_SOLID, CMD_FILL_GRAD, CMD_LAYERS_HIDE, CMD_LAYERS_LOCK,
     CMD_ALIGN0, CMD_ALIGN_LAST = CMD_ALIGN0 + 5, CMD_DIST0, CMD_DIST_LAST = CMD_DIST0 + 5,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
+    CMD_RASTER_SMART, CMD_SMART_CONVERT,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
