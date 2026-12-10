@@ -12,7 +12,7 @@ import fmttest as f
 d = sys.argv[1]
 _, _, b = f.png_read(f"{d}/before.png")
 bad = 0
-for n in ("after", "flat"):
+for n in ("dense", "after", "flat"):
     _, _, a = f.png_read(f"{d}/{n}.png")
     diff = sum(1 for p, q in zip(b, a) if p != q)
     bad += diff > 0

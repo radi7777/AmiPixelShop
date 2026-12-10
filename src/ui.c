@@ -1846,7 +1846,7 @@ static void draw_mask_thumb(Layer *l, LONG x, LONG y)
     for (v = 0; v < th; v++)
         for (u = 0; u < tw; u++) {
             LONG dx = u * doc->w / tw, dy = v * doc->h / th;
-            Tile *t = l->mask[(dy >> TILE_SHIFT) * doc->tw + (dx >> TILE_SHIFT)];
+            const Tile *t = mask_tile(l, (dy >> TILE_SHIFT) * doc->tw + (dx >> TILE_SHIFT));
             ULONG g = t ? t->px[((dy & TILE_MASK) << TILE_SHIFT) | (dx & TILE_MASK)] & 0xFF : 255;
             pset(ox0 + u, oy0 + v, 0xFF000000 | (g * 0x010101));
         }

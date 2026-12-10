@@ -203,7 +203,7 @@ static void mm_begin(Layer *l)
     }
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
-            Tile *t = l->mask[(y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT)];
+            const Tile *t = mask_tile(l, (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT));
             UBYTE v = t ? (UBYTE)t->px[((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK)] : 255;
             mm_snap[y * w + x] = v;
             if (x == 0 || y == 0 || x == w - 1 || y == h - 1) {

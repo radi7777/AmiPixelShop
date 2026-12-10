@@ -129,6 +129,7 @@ typedef struct APLayer {
     UBYTE visible;
     UBYTE mode;                 /* BM_* */
     UBYTE mask_on;              /* Maske aktiv */
+    UBYTE mask_black;           /* fehlende Maskenkachel = schwarz (sonst weiss) */
     Tile **mask;                /* Ebenenmaske: tw*th graue Kacheln (NULL-Kachel = weiss) oder NULL */
     TextInfo *text;             /* Textebene oder NULL */
     char name[32];
@@ -372,7 +373,7 @@ ULONG layer_get(Layer *l, LONG x, LONG y);
 typedef struct LayerState {
     LONG n, active;
     Layer *l[MAX_LAYERS];
-    UBYTE opacity[MAX_LAYERS], mode[MAX_LAYERS], mask_on[MAX_LAYERS], has_text[MAX_LAYERS];
+    UBYTE opacity[MAX_LAYERS], mode[MAX_LAYERS], mask_on[MAX_LAYERS], mask_black[MAX_LAYERS], has_text[MAX_LAYERS];
     Tile **mask[MAX_LAYERS];
     char name[MAX_LAYERS][32];
     TextInfo text[MAX_LAYERS];
@@ -416,6 +417,7 @@ BOOL qmask_enter(void);         /* Auswahl -> Maske (Q) */
 void qmask_exit(void);          /* Maske -> Auswahl; Protokolleintraege der Maske entfallen */
 ULONG mask_gray(ULONG rgb);     /* Farbe -> Grauwert fuer die Maske (0xRRGGBB) */
 Tile *tile_new_gray(ULONG gray);
+const Tile *mask_tile(const Layer *l, LONG idx);
 enum { MASK_REVEAL_ALL, MASK_HIDE_ALL, MASK_REVEAL_SEL };
 void doc_mask_add(LONG how);
 void doc_mask_delete(void);

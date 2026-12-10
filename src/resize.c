@@ -248,8 +248,9 @@ static Doc *build(Doc *s, LONG nw, LONG nh, BOOL scale, LONG ox, LONG oy)
         /* Maske (ausserhalb: zeigen) */
         if (sl->mask) {
             if (!(l->mask = AllocVec(d->tw * d->th * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)) ||
-                !(src = tiles_to_image(s, sl->mask, 0xFFFFFFFF)))
+                !(src = tiles_to_image(s, sl->mask, sl->mask_black ? 0xFF000000 : 0xFFFFFFFF)))
                 goto fail;
+            l->mask_black = sl->mask_black;
             if (rot_on)
                 rotate_img(src, s->w, s->h, dst, nw, nh, 0xFFFFFFFF);
             else if (scale)

@@ -280,6 +280,19 @@ static ULONG stripes(LONG x, LONG y)
 
 static char lt_prompt[200];
 
+/* Maske im Rechteck aufdecken (Verlauf), Rest bleibt, wie er ist */
+static void lt_reveal(Layer *l, LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    LONG x, y;
+    if (!mask_dense(l))
+        return;
+    for (y = y0; y < y1 && y < doc->h; y++)
+        for (x = x0; x < x1 && x < doc->w; x++)
+            l->mask[(y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT)]->px[((y & TILE_MASK) << TILE_SHIFT) |
+                (x & TILE_MASK)] = 0xFF000000 | ((ULONG)((x - x0) * 255 / (x1 - x0)) * 0x010101);
+    mask_compact(doc, l);
+}
+
 void layer_test(const char *outdir)
 {
     char path[256], err[80];
@@ -338,6 +351,8 @@ void layer_test(const char *outdir)
     if (doc_new_adjust(CMD_ADJ_HUESAT, NULL)) {
         l = doc->layers[doc->active];
         l->adj->v[0] = 40; l->adj->v[1] = 25; l->adj->v[2] = -10;
+        l->mask_black = 1;      /* Korrekturebene mit schwarzer Maske (fehlende Kacheln) */
+        lt_reveal(l, 20, 30, 200, 120);
     }
     /* Levels mit eigenem Rot- und Blaukanal (Chunk ALVL) */
     if (doc_new_adjust(CMD_ADJ_LEVELS, NULL)) {
@@ -354,10 +369,26 @@ void layer_test(const char *outdir)
         l->adj->x[5] = -40;     /* Lichter Gelb-Blau */
         l->adj->x[6] = 0;       /* Luminanz nicht erhalten */
     }
+    /* Pixelebene mit Maske "alles ausblenden" und aufgedecktem Fenster */
+    doc_add_layer();
+    l = doc->layers[doc->active];
+    fill_layer(l, disc);
+    doc_mask_add(MASK_HIDE_ALL);
+    lt_reveal(l, 150, 60, 300, 190);
     doc_mark_all_dirty();
     doc_process_dirty();
     sprintf(path, "%s/before.png", outdir);
     if (!file_save(doc, path, err)) Printf("save: %s\n", (ULONG)err);
+    {   /* Gegenprobe: alle Maskenkacheln echt angelegt (wie vor mask_black) */
+        LONG k;
+        for (k = 0; k < doc->nlayers; k++)
+            mask_dense(doc->layers[k]);
+        doc_mark_all_dirty();
+        doc_process_dirty();
+        sprintf(path, "%s/dense.png", outdir);
+        file_save(doc, path, err);
+        doc_masks_compact();
+    }
     sprintf(path, "%s/t.aps", outdir);
     doc->nguides = 3;           /* Hilfslinien muessen mitkommen */
     doc->guide[0] = 10;  doc->gvert[0] = 1;

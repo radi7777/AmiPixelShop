@@ -820,6 +820,7 @@ static void place_result(AiJob *j)
         u = undo_begin_struct("Generative Fill");
         l->mask = m;
         l->mask_on = 1;
+        l->mask_black = 0;
         mask_compact(doc, l);
         for (x = doc->nlayers; x > doc->active + 1; x--)
             doc->layers[x] = doc->layers[x - 1];
@@ -1188,7 +1189,8 @@ BOOL ai_regenerate(void)
     for (y = 0; y < doc->h; y++)
         for (x = 0; x < doc->w; x++) {
             LONG idx = (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT), k = ((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK);
-            Tile *t = l->tiles[idx], *mt = l->mask[idx];
+            Tile *t = l->tiles[idx];
+            const Tile *mt = mask_tile(l, idx);
             UBYTE v;
             if (!t || !(t->px[k] >> 24))
                 continue;
@@ -1453,6 +1455,7 @@ static void place_segment(AiJob *j)
         }
         l->mask = mt;
         l->mask_on = 1;
+        l->mask_black = 0;
         mask_compact(doc, l);
         doc->edit_mask = FALSE;
         doc->modified = TRUE;

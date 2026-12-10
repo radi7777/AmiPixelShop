@@ -720,9 +720,17 @@ static BOOL put_mask(Doc *d, Layer *l, const UBYTE *m, Rec *rc)
         FreeVec(l->mask);
     if (!(l->mask = AllocVec(d->tw * d->th * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
         return FALSE;
-    for (i = 0; i < d->tw * d->th; i++)
+    /* Aussenwert schwarz oder weiss: nur Kacheln im Maskenrechteck anlegen, die anderen
+     * fehlen (mask_black sagt, welche Farbe sie haben); sonst alle */
+    l->mask_black = rc->mdef == 0;
+    for (i = 0; i < d->tw * d->th; i++) {
+        LONG tx0 = (i % d->tw) << TILE_SHIFT, ty0 = (i / d->tw) << TILE_SHIFT;
+        if ((rc->mdef == 0 || rc->mdef == 255) &&
+            (tx0 + TILE_SIZE <= rc->mleft || tx0 >= rc->mright || ty0 + TILE_SIZE <= rc->mtop || ty0 >= rc->mbottom))
+            continue;
         if (!(l->mask[i] = tile_new_gray(rc->mdef)))
             return FALSE;
+    }
     for (y = rc->mtop < 0 ? 0 : rc->mtop; y < rc->mbottom && y < d->h; y++)
         for (x = rc->mleft < 0 ? 0 : rc->mleft; x < rc->mright && x < d->w; x++) {
             ULONG v = m[(y - rc->mtop) * w + (x - rc->mleft)];
@@ -730,7 +738,8 @@ static BOOL put_mask(Doc *d, Layer *l, const UBYTE *m, Rec *rc)
                 (x & TILE_MASK)] = 0xFF000000 | (v * 0x010101);
         }
     for (i = 0; i < d->tw * d->th; i++)
-        tile_update_flag(d, l->mask[i], i % d->tw, i / d->tw);
+        if (l->mask[i])
+            tile_update_flag(d, l->mask[i], i % d->tw, i / d->tw);
     l->mask_on = !(rc->mflags & 2);
     mask_compact(d, l);
     return TRUE;
@@ -989,11 +998,13 @@ static Doc *parse(Rd *r, char *err)
             } else if (key == K('g','r','d','m') && len >= 12) {
                 /* Verlauf: erster und letzter Farbstopp */
                 AdjInfo *a = &rc->ax;
-                LONG n, k;
+                LONG n, k, ver;
                 adjust_defaults(a, CMD_ADJ_GRADMAP);
-                u16(r);
+                ver = u16(r);
                 a->v[2] = u8(r) != 0;           /* umgekehrt */
                 u8(r);
+                if (ver >= 3)
+                    u32(r);                     /* Methode: Gcls, Lnr , Perc */
                 skip(r, u32(r) * 2);            /* Name */
                 n = u16(r);
                 for (k = 0; k < n && !r->bad && tell(r) + 20 <= nx; k++) {

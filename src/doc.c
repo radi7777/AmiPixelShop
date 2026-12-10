@@ -175,6 +175,25 @@ void layer_free(Layer *l, Doc *d)
     FreeVec(l);
 }
 
+/* Maskenkachel zum Lesen (l->mask != NULL): eine fehlende Kachel ist weiss (NULL) oder,
+ * bei mask_black, eine feste schwarze Kachel, die nie in der Tabelle steht */
+const Tile *mask_tile(const Layer *l, LONG idx)
+{
+    static Tile black;
+    static BOOL init;
+    const Tile *t = l->mask[idx];
+    if (t || !l->mask_black)
+        return t;
+    if (!init) {
+        LONG k;
+        for (k = 0; k < TILE_PIX; k++)
+            black.px[k] = 0xFF000000;
+        black.flag = TF_OPAQUE;
+        init = TRUE;
+    }
+    return &black;
+}
+
 /* graue, deckende Kachel (Maske) */
 Tile *tile_new_gray(ULONG gray)
 {
@@ -212,7 +231,7 @@ BOOL mask_dense(Layer *l)
     if (!l->mask)
         return TRUE;
     for (i = 0; i < n; i++)
-        if (!l->mask[i] && !(l->mask[i] = tile_new_gray(255)))
+        if (!l->mask[i] && !(l->mask[i] = tile_new_gray(l->mask_black ? 0 : 255)))
             return FALSE;
     return TRUE;
 }
@@ -220,13 +239,14 @@ BOOL mask_dense(Layer *l)
 void mask_compact(Doc *d, Layer *l)
 {
     LONG i, k, n = d->tw * d->th;
+    ULONG def = l->mask_black ? 0 : 0xFF;
     if (!l->mask)
         return;
     for (i = 0; i < n; i++) {
         Tile *t = l->mask[i];
         if (!t)
             continue;
-        for (k = 0; k < TILE_PIX && (t->px[k] & 0xFF) == 0xFF; k++)
+        for (k = 0; k < TILE_PIX && (t->px[k] & 0xFF) == def; k++)
             ;
         if (k == TILE_PIX) {
             FreeVec(t);
@@ -258,7 +278,7 @@ static const ULONG *masked_px(Layer *l, LONG idx, const Tile *t, ULONG *tmp)
 {
     const Tile *m;
     LONG k;
-    if (!l->mask || !l->mask_on || !(m = l->mask[idx]))
+    if (!l->mask || !l->mask_on || !(m = mask_tile(l, idx)))
         return t->px;
     for (k = 0; k < TILE_PIX; k++)
         if ((m->px[k] & 0xFF) != 0xFF)
@@ -342,6 +362,7 @@ static Layer *clone_layer(Layer *src, const char *name)
     l->visible = src->visible;
     l->mode = src->mode;
     l->mask_on = src->mask_on;
+    l->mask_black = src->mask_black;
     if (src->mask && (l->mask = AllocVec(doc->tw * doc->th * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
         for (i = 0; i < doc->tw * doc->th; i++)
             l->mask[i] = src->mask[i] ? tile_clone(src->mask[i]) : NULL;
@@ -818,7 +839,7 @@ static void a_mul(UBYTE *s, const UBYTE *c)
 
 static void a_mask(UBYTE *s, const Layer *l, LONG idx)
 {
-    const Tile *m = l->mask && l->mask_on ? l->mask[idx] : NULL;
+    const Tile *m = l->mask && l->mask_on ? mask_tile(l, idx) : NULL;
     LONG k;
     if (m)
         for (k = 0; k < TILE_PIX; k++)
@@ -930,7 +951,7 @@ static UBYTE *clip_alpha(LONG base, LONG idx, LONG vw, LONG vh)
     static UBYTE a[TILE_PIX];
     Layer *b = doc->layers[base];
     Tile *t = b->tiles ? b->tiles[idx] : NULL;
-    const Tile *m = b->mask && b->mask_on ? b->mask[idx] : NULL;
+    const Tile *m = b->mask && b->mask_on ? mask_tile(b, idx) : NULL;
     const ULONG *px;
     LONG k;
     if (b->kind == LK_GROUP) {
@@ -978,7 +999,7 @@ static void comp_adjust(ULONG *dst, LONG ds, Layer *ly, LONG idx, LONG vw, LONG 
 {
     static ULONG tmp[TILE_PIX];
     ULONG op = (ly->opacity * ly->fill + 127) / 255;
-    const Tile *m = ly->mask && ly->mask_on ? ly->mask[idx] : NULL;
+    const Tile *m = ly->mask && ly->mask_on ? mask_tile(ly, idx) : NULL;
     LONG x, y;
     if (state == TF_EMPTY || !ly->adj || !op)
         return;
@@ -1105,7 +1126,7 @@ static void comp_range(ULONG *dst, LONG ds, LONG lo, LONG hi, LONG depth, LONG i
             }
             g = doc->layers[h];
             if (g->visible && g->opacity) {
-                const Tile *gm = g->mask && g->mask_on ? g->mask[idx] : NULL;
+                const Tile *gm = g->mask && g->mask_on ? mask_tile(g, idx) : NULL;
                 if ((g->pass && g->opacity == 255 && !gm) || depth + 1 >= MAX_DEPTH)
                     comp_range(dst, ds, i, h - 1, depth + 1, idx, vw, vh, state);
                 else {
@@ -1448,6 +1469,7 @@ static void state_capture(LayerState *st)
         st->opacity[i] = l->opacity;
         st->mode[i] = l->mode;
         st->mask[i] = l->mask;
+        st->mask_black[i] = l->mask_black;
         st->mask_on[i] = l->mask_on;
         st->has_text[i] = l->text != NULL;
         if (l->text)
@@ -1480,6 +1502,7 @@ static void state_restore(const LayerState *st)
         l->opacity = st->opacity[i];
         l->mode = st->mode[i];
         l->mask = st->mask[i];
+        l->mask_black = st->mask_black[i];
         l->mask_on = st->mask_on[i];
         if (st->has_text[i]) {
             if (!l->text)
@@ -1528,7 +1551,7 @@ static BOOL state_equal(const LayerState *a, const LayerState *b)
         return FALSE;
     for (i = 0; i < a->n; i++)
         if (a->l[i] != b->l[i] || a->opacity[i] != b->opacity[i] || a->mode[i] != b->mode[i] ||
-            a->mask[i] != b->mask[i] || a->mask_on[i] != b->mask_on[i] ||
+            a->mask[i] != b->mask[i] || a->mask_on[i] != b->mask_on[i] || a->mask_black[i] != b->mask_black[i] ||
             a->has_text[i] != b->has_text[i] || memcmp(a->name[i], b->name[i], 32) ||
             (a->has_text[i] && memcmp(&a->text[i], &b->text[i], sizeof(TextInfo))) ||
             a->has_fx[i] != b->has_fx[i] || a->fill[i] != b->fill[i] || a->lock[i] != b->lock[i] ||
@@ -2013,6 +2036,7 @@ void doc_mask_add(LONG how)
     }
     l->mask = m;
     l->mask_on = 1;
+    l->mask_black = how == MASK_HIDE_ALL;
     mask_compact(doc, l);
     doc->edit_mask = TRUE;
     doc_mark_all_dirty();
@@ -2047,7 +2071,8 @@ void doc_mask_apply(void)
     if (u)
         u->layer = l;
     for (i = 0; i < n; i++) {
-        Tile *t = l->tiles[i], *m = l->mask[i];
+        Tile *t = l->tiles[i];
+        const Tile *m = mask_tile(l, i);
         if (!t || !m)
             continue;
         undo_add(u, i, tile_clone(t));
@@ -2516,6 +2541,7 @@ static Layer *new_adjust_layer(LONG cmd)
         layer_free(l, doc);
         return NULL;
     }
+    l->mask_black = 0;
     adjust_defaults(l->adj, cmd);
     if (cmd == CMD_FILL_SOLID || cmd == CMD_FILL_GRAD) {
         /* wie Photoshop: Vordergrundfarbe bzw. Vorder- -> Hintergrundfarbe */
@@ -2802,8 +2828,8 @@ LONG doc_layer_at(LONG x, LONG y, BOOL group)
         if (l->kind != LK_PIXEL || !t || !layer_shown(i))
             continue;
         a = t->px[k] >> 24;
-        if (l->mask && l->mask_on && l->mask[idx])
-            a = a * (l->mask[idx]->px[k] & 0xFF) / 255;
+        if (l->mask && l->mask_on && mask_tile(l, idx))
+            a = a * (mask_tile(l, idx)->px[k] & 0xFF) / 255;
         a = a * l->opacity / 255;
         if (a < 13)             /* fast durchsichtig: durchklicken */
             continue;
@@ -2905,7 +2931,7 @@ void qmask_exit(void)
         return;
     for (ty = 0; ty < doc->th; ty++)
         for (tx = 0; tx < doc->tw; tx++) {
-            const Tile *t = l->mask[ty * doc->tw + tx];
+            const Tile *t = mask_tile(l, ty * doc->tw + tx);
             for (y = 0; y < TILE_SIZE; y++) {
                 LONG gy = (ty << TILE_SHIFT) + y;
                 UBYTE *s;

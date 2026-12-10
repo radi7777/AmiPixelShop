@@ -264,7 +264,7 @@ static BOOL write_chunks(BPTR fh, Doc *d, Layer *l)
             return FALSE;
         for (i = 0; i < nt; i++)
             for (k = 0; k < TILE_PIX; k++)
-                g[i * TILE_PIX + k] = l->mask[i] ? (UBYTE)l->mask[i]->px[k] : 255;
+                g[i * TILE_PIX + k] = mask_tile(l, i) ? (UBYTE)mask_tile(l, i)->px[k] : 255;
         comp = stbi_zlib_compress(g, nt * TILE_PIX, &clen, 8);
         free(g);
         if (!comp)
@@ -369,6 +369,17 @@ static BOOL read_chunks(BPTR fh, Doc *d, Layer *l, char *err)
                 break;
             }
             if ((l->mask = AllocVec(nt * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR))) {
+                LONG nb = 0, nw = 0;
+                /* fehlende Kacheln: was ueberwiegt (schwarz oder weiss), spart den meisten Speicher */
+                for (i = 0; i < nt; i++) {
+                    for (k = 0; k < TILE_PIX && raw[i * TILE_PIX + k] == raw[i * TILE_PIX]; k++)
+                        ;
+                    if (k == TILE_PIX && (UBYTE)raw[i * TILE_PIX] == 0)
+                        nb++;
+                    else if (k == TILE_PIX && (UBYTE)raw[i * TILE_PIX] == 255)
+                        nw++;
+                }
+                l->mask_black = nb > nw;
                 for (i = 0; i < nt; i++)
                     if ((l->mask[i] = tile_new_gray(255)))
                         for (k = 0; k < TILE_PIX; k++)

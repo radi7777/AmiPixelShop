@@ -350,8 +350,8 @@ static void fx_update(Layer *l, LONG tx0, LONG ty0, LONG tx1, LONG ty1)
             LONG o = ((y & TILE_MASK) << TILE_SHIFT) | (x & TILE_MASK);
             Tile *t = l->tiles[idx];
             ULONG v = t ? t->px[o] >> 24 : 0;
-            if (v && l->mask && l->mask_on && l->mask[idx])
-                v = (v * (l->mask[idx]->px[o] & 0xFF) * 257 + 0x8080) >> 16;
+            if (v && l->mask && l->mask_on && mask_tile(l, idx))
+                v = (v * (mask_tile(l, idx)->px[o] & 0xFF) * 257 + 0x8080) >> 16;
             d[x - bx0] = (UBYTE)v;
         }
     }
@@ -473,7 +473,8 @@ out:
 /* Pruefsumme dessen, wovon die Effekte an Kachel idx abhaengen (Alpha, Maske) */
 static ULONG tile_hash(Layer *l, LONG idx)
 {
-    Tile *t = l->tiles[idx], *m = l->mask && l->mask_on ? l->mask[idx] : NULL;
+    Tile *t = l->tiles[idx];
+    const Tile *m = l->mask && l->mask_on ? mask_tile(l, idx) : NULL;
     ULONG h = 0x811C9DC5, i;
     if (t && t->flag != TF_EMPTY) {
         const ULONG *p = t->px;

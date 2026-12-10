@@ -239,7 +239,8 @@ BOOL clip_copy(BOOL merged, BOOL cut)
             ULONG p = merged ? unpremul_px(doc->flat[gy * doc->w + gx]) : layer_get(l, gx, gy);
             if (!merged && l->mask) {
                 LONG idx = (gy >> TILE_SHIFT) * doc->tw + (gx >> TILE_SHIFT);
-                ULONG g = l->mask[idx] ? l->mask[idx]->px[((gy & TILE_MASK) << TILE_SHIFT) | (gx & TILE_MASK)] & 0xFF : 255;
+                const Tile *mt = mask_tile(l, idx);
+                ULONG g = mt ? mt->px[((gy & TILE_MASK) << TILE_SHIFT) | (gx & TILE_MASK)] & 0xFF : 255;
                 if (doc_target_is_mask())
                     p = 0xFF000000 | (g * 0x010101);    /* Maske bearbeitet: ihre Grauwerte */
                 else if (l->mask_on)
