@@ -494,6 +494,7 @@ LONG move_only = -1;
 
 void move_perf(void)
 {
+    ULONG *pvsnap = NULL;
     LONG k, i;
     char buf[160];
     pf = Open("RAM:perf.txt", MODE_NEWFILE);
@@ -533,12 +534,54 @@ void move_perf(void)
         cb[0] = doc->bcache ? 'b' : '-';
         cb[1] = doc->acache ? 'a' : '-';
         cb[2] = 0;
+        pvsnap = AllocVec(doc->w * doc->h * 4, MEMF_ANY);
+        if (pvsnap)
+            CopyMemQuick(doc->flat, pvsnap, doc->w * doc->h * 4);
         t0 = now_us();
         move_end();
         te = now_us() - t0;
         {
             char fn[40], err[80];
+            doc_mark_all_dirty();
             doc_process_dirty();
+            if (pvsnap) {
+                /* Vorschau (beim Ziehen) gegen exakt: Abweichungen > 3 je Kanal, Kacheln */
+                LONG n = doc->w * doc->h, j, bad = 0, bt = 0, tx, ty;
+                UBYTE *tb2 = AllocVec(doc->tw * doc->th, MEMF_ANY | MEMF_CLEAR);
+                for (j = 0; j < n; j++) {
+                    ULONG a = pvsnap[j], b = doc->flat[j], c, m = 0;
+                    for (c = 0; c < 32; c += 8) {
+                        LONG d = (LONG)((a >> c) & 0xFF) - (LONG)((b >> c) & 0xFF);
+                        if (d > 3 || d < -3) m = 1;
+                    }
+                    if (m) {
+                        bad++;
+                        if (tb2) tb2[((j / doc->w) >> TILE_SHIFT) * doc->tw + ((j % doc->w) >> TILE_SHIFT)] = 1;
+                    }
+                }
+                sprintf(buf, "   preview vs exact: %ld px differ", (long)bad);
+                if (pf) Write(pf, buf, strlen(buf));
+                if (tb2) {
+                    for (ty = 0; ty < doc->th; ty++)
+                        for (tx = 0; tx < doc->tw; tx++)
+                            if (tb2[ty * doc->tw + tx] && bt++ < 40) {
+                                sprintf(buf, " %ld,%ld", (long)tx, (long)ty);
+                                if (pf) Write(pf, buf, strlen(buf));
+                            }
+                    FreeVec(tb2);
+                }
+                if (pf) Write(pf, "\n", 1);
+                if (bad) {
+                    /* Vorschau als PNG zum Ansehen */
+                    ULONG *keep = doc->flat;
+                    doc->flat = pvsnap;
+                    sprintf(fn, "RAM:pv%ld.png", (long)k);
+                    file_save(doc, fn, err);
+                    doc->flat = keep;
+                }
+                FreeVec(pvsnap);
+                pvsnap = NULL;
+            }
             sprintf(fn, "RAM:mv%ld.png", (long)k);
             file_save(doc, fn, err);
         }

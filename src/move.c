@@ -181,6 +181,10 @@ static Tile **pv_real;          /* echte Originale (mv_orig zeigt waehrend der V
 static Ovf *pv_real_ovf, *pv_ovf;
 static UBYTE pv_mask_on;
 static Tile *pv_pool;           /* alle verrechneten Kacheln in einem Block (schneller als einzeln) */
+/* Abstand der Kacheln im Block: sizeof(Tile) ist nur durch 2 teilbar; ohne Aufrunden lag jede
+ * zweite Kachel schief, und CopyMemQuick (MOVE16 auf 68040/Emu68) kopierte dorthin Muell -
+ * quadratische Fehler beim Ziehen. Darum jede Kachel auf 16 Byte ausgerichtet. */
+#define PV_STRIDE ((sizeof(Tile) + 15) & ~15UL)
 
 /* Maske vor dem Verschieben an (x, y): innen Schnappschuss, aussen Ueberhang;
  * 0 = nichts bekannt */
@@ -436,7 +440,7 @@ static BOOL pv_begin(void)
             cnt++;
     if (!(mo = AllocVec(n * sizeof(Tile *), MEMF_ANY | MEMF_CLEAR)))
         return FALSE;
-    if (cnt && !(pv_pool = AllocVec(cnt * sizeof(Tile), MEMF_ANY))) {
+    if (cnt && !(pv_pool = AllocVec(cnt * PV_STRIDE + 16, MEMF_ANY))) {
         FreeVec(mo);
         return FALSE;
     }
@@ -448,7 +452,7 @@ static BOOL pv_begin(void)
             continue;
         if (mm_suni && mm_suni[i] == 0)
             continue;           /* ganz ausgeblendet: leer */
-        c = &pv_pool[used];
+        c = (Tile *)((((ULONG)pv_pool + 15) & ~15UL) + used * PV_STRIDE);
         if (!mm_suni || mm_suni[i] != 255) {
             const ULONG *sp = t->px;
             for (y = 0; y < vh; y++) {
