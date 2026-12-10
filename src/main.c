@@ -2122,6 +2122,20 @@ void do_command(LONG c)
         undo_commit(u);
         redraw_all();
         break; }
+    case CMD_ALIGN0: case CMD_ALIGN0 + 1: case CMD_ALIGN0 + 2:
+    case CMD_ALIGN0 + 3: case CMD_ALIGN0 + 4: case CMD_ALIGN_LAST:
+        finish_interaction();
+        layers_align(c - CMD_ALIGN0, FALSE);
+        doc_mark_all_dirty();
+        redraw_all();
+        break;
+    case CMD_DIST0: case CMD_DIST0 + 1: case CMD_DIST0 + 2:
+    case CMD_DIST0 + 3: case CMD_DIST0 + 4: case CMD_DIST_LAST:
+        finish_interaction();
+        layers_align(c - CMD_DIST0, TRUE);
+        doc_mark_all_dirty();
+        redraw_all();
+        break;
     case CMD_FILL_SOLID: case CMD_FILL_GRAD:
         finish_interaction();
         doc_new_adjust(c, adj_preview);

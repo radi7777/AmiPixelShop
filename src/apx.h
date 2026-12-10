@@ -548,6 +548,9 @@ void move_update(LONG dx, LONG dy);
 void move_end(void);
 BOOL move_active(void);
 void move_nudge(LONG dx, LONG dy);
+/* Ebenen ausrichten / verteilen; what: 0 oben, 1 vert. Mitte, 2 unten, 3 links, 4 horiz. Mitte, 5 rechts */
+void layers_align(LONG what, BOOL distribute);
+BOOL layer_bounds(Layer *l, LONG *bx0, LONG *by0, LONG *bx1, LONG *by1);
 
 /* ---- Oberflaeche (ui.c) ---- */
 enum { T_MOVE, T_RECT, T_ELLIPSE, T_ROW, T_COL, T_LASSO, T_POLY, T_MAGNETIC, T_QUICKSEL, T_WAND, T_SELBRUSH, T_CROP, T_EYEDROP, T_SAMPLER, T_RULER,
@@ -871,7 +874,8 @@ enum {
     CMD_SAVE_COPY, CMD_CLOSE_OTHERS, CMD_RECENT_CLEAR,
     CMD_RECENT0, CMD_RECENT_LAST = CMD_RECENT0 + 9,     /* File > Open Recent */
     CMD_TF_AGAIN, CMD_TF_SCALE, CMD_TF_ROTATE, CMD_TF_SKEW,
-    CMD_FILL_SOLID, CMD_FILL_GRAD, CMD_LAYERS_HIDE, CMD_LAYERS_LOCK,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
+    CMD_FILL_SOLID, CMD_FILL_GRAD, CMD_LAYERS_HIDE, CMD_LAYERS_LOCK,
+    CMD_ALIGN0, CMD_ALIGN_LAST = CMD_ALIGN0 + 5, CMD_DIST0, CMD_DIST_LAST = CMD_DIST0 + 5,          /* Layer > New Fill Layer (Ebenenart LK_ADJUST) */
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */

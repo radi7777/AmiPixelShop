@@ -793,3 +793,120 @@ void move_nudge(LONG dx, LONG dy)
     move_update(dx, dy);
     move_end();
 }
+
+/* Umriss einer Ebene bzw. Gruppe (alle Pixelebenen darin) */
+static BOOL block_bounds(LONG k, LONG *b)
+{
+    LONG j, ok = FALSE, c[4];
+    for (j = k - layer_block(k) + 1; j <= k; j++) {
+        Layer *l = doc->layers[j];
+        if (l->kind != LK_PIXEL || !layer_bounds(l, &c[0], &c[1], &c[2], &c[3]))
+            continue;
+        if (!ok) {
+            b[0] = c[0]; b[1] = c[1]; b[2] = c[2]; b[3] = c[3];
+            ok = TRUE;
+        } else {
+            if (c[0] < b[0]) b[0] = c[0];
+            if (c[1] < b[1]) b[1] = c[1];
+            if (c[2] > b[2]) b[2] = c[2];
+            if (c[3] > b[3]) b[3] = c[3];
+        }
+    }
+    return ok;
+}
+
+/* Lage einer Kante/Mitte (doppelt, damit Mitten ganzzahlig bleiben) */
+static LONG edge2(const LONG *b, LONG what)
+{
+    switch (what) {
+    case 0: return 2 * b[1];
+    case 1: return b[1] + b[3];
+    case 2: return 2 * b[3];
+    case 3: return 2 * b[0];
+    case 4: return b[0] + b[2];
+    default: return 2 * b[2];
+    }
+}
+
+/* Layer > Align / Distribute: ausgewaehlte Ebenen an der Auswahl, sonst an ihrem
+ * gemeinsamen Umriss (eine Ebene: an der Arbeitsflaeche) ausrichten bzw. gleichmaessig verteilen */
+void layers_align(LONG what, BOOL distribute)
+{
+    LONG pk[MAX_LAYERS], np = doc_picked(pk), n = 0, k, ref[4], act = doc->active;
+    static LONG idx[MAX_LAYERS], bb[MAX_LAYERS][4], pos[MAX_LAYERS], shift[MAX_LAYERS];
+    static UBYTE pick[MAX_LAYERS];
+    BOOL hs = doc->hassel, vert = what < 3;
+    UndoRec *before = doc->ucur;
+    for (k = 0; k < np; k++) {
+        Layer *l = doc->layers[pk[k]];
+        if ((l->lock & LOCK_POS) || !block_bounds(pk[k], bb[n]))
+            continue;
+        idx[n++] = pk[k];
+    }
+    if (!n || (distribute && n < 3)) {
+        status_message(distribute ? "Select at least 3 layers with pixels to distribute"
+                                  : "No layer with pixels to align");
+        return;
+    }
+    if (hs && !distribute) {
+        ref[0] = doc->selx0; ref[1] = doc->sely0; ref[2] = doc->selx1; ref[3] = doc->sely1;
+    } else if (n > 1) {
+        ref[0] = bb[0][0]; ref[1] = bb[0][1]; ref[2] = bb[0][2]; ref[3] = bb[0][3];
+        for (k = 1; k < n; k++) {
+            if (bb[k][0] < ref[0]) ref[0] = bb[k][0];
+            if (bb[k][1] < ref[1]) ref[1] = bb[k][1];
+            if (bb[k][2] > ref[2]) ref[2] = bb[k][2];
+            if (bb[k][3] > ref[3]) ref[3] = bb[k][3];
+        }
+    } else {
+        ref[0] = 0; ref[1] = 0; ref[2] = doc->w; ref[3] = doc->h;
+    }
+    if (distribute) {
+        /* nach Lage sortieren; erste und letzte bleiben, die anderen gleiche Abstaende */
+        LONG i, j, lo, hi;
+        for (k = 0; k < n; k++)
+            pos[k] = k;
+        for (i = 1; i < n; i++)
+            for (j = i; j > 0 && edge2(bb[pos[j - 1]], what) > edge2(bb[pos[j]], what); j--) {
+                LONG t = pos[j]; pos[j] = pos[j - 1]; pos[j - 1] = t;
+            }
+        lo = edge2(bb[pos[0]], what);
+        hi = edge2(bb[pos[n - 1]], what);
+        for (k = 0; k < n; k++)
+            shift[pos[k]] = k == 0 || k == n - 1 ? 0 : lo + (hi - lo) * k / (n - 1) - edge2(bb[pos[k]], what);
+    }
+    /* Ebenen einzeln verschieben: Auswahl und Mehrfachauswahl kurz aus */
+    for (k = 0; k < doc->nlayers; k++) {
+        pick[k] = doc->layers[k]->picked;
+        doc->layers[k]->picked = 0;
+    }
+    doc->hassel = FALSE;
+    for (k = 0; k < n; k++) {
+        LONG d, dx = 0, dy = 0;
+        UndoRec *u0 = doc->ucur;
+        d = distribute ? shift[k] : edge2(ref, what) - edge2(bb[k], what);
+        d = d >= 0 ? d / 2 : -((1 - d) / 2);     /* halbe Pixel abrunden */
+        if (vert)
+            dy = d;
+        else
+            dx = d;
+        if (!dx && !dy)
+            continue;
+        doc->active = idx[k];
+        move_nudge(dx, dy);
+        if (doc->ucur != u0 && doc->ucur) {
+            /* erster neuer Eintrag: an den vorherigen haengen bzw. benennen */
+            UndoRec *e = doc->ucur;
+            while (e->prev && e->prev != u0)
+                e = e->prev;
+            if (u0 != before)
+                e->chain = TRUE;
+            else
+                strcpy(e->name, distribute ? "Distribute" : "Align");
+        }
+    }
+    doc->hassel = hs;
+    doc->active = act;
+    for (k = 0; k < doc->nlayers; k++)
+        doc->layers[k]->picked = pick[k];
+}

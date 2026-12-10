@@ -141,6 +141,12 @@ static const MenuItem m_arrange[] = {
 static const MenuItem m_ldel[] = {
     { "Layer", "", CMD_LAYER_DEL }, { "Hidden Layers", "", CMD_LAYER_DEL_HIDDEN }, END };
 static const MenuItem m_lraster[] = { { "Type", "", CMD_RASTERIZE }, END };
+static const MenuItem m_align[] = {
+    { "Top Edges", "", CMD_ALIGN0 }, { "Vertical Centers", "", CMD_ALIGN0 + 1 }, { "Bottom Edges", "", CMD_ALIGN0 + 2 }, SEP,
+    { "Left Edges", "", CMD_ALIGN0 + 3 }, { "Horizontal Centers", "", CMD_ALIGN0 + 4 }, { "Right Edges", "", CMD_ALIGN0 + 5 }, END };
+static const MenuItem m_dist[] = {
+    { "Top Edges", "", CMD_DIST0 }, { "Vertical Centers", "", CMD_DIST0 + 1 }, { "Bottom Edges", "", CMD_DIST0 + 2 }, SEP,
+    { "Left Edges", "", CMD_DIST0 + 3 }, { "Horizontal Centers", "", CMD_DIST0 + 4 }, { "Right Edges", "", CMD_DIST0 + 5 }, END };
 static const MenuItem m_nfill[] = {
     { "Solid Color...", "", CMD_FILL_SOLID }, { "Gradient...", "", CMD_FILL_GRAD }, END };
 static const MenuItem m_layer[] = {
@@ -153,7 +159,7 @@ static const MenuItem m_layer[] = {
     SUB("Rasterize", m_lraster), SEP,
     { "Create/Release Clipping Mask", "Alt+Ctrl+G", CMD_CLIP_TOGGLE }, SEP,
     { "Group Layers", "Ctrl+G", CMD_GROUP }, { "Ungroup Layers", "Shift+Ctrl+G", CMD_UNGROUP }, SEP,
-    SUB("Arrange", m_arrange), SEP,
+    SUB("Arrange", m_arrange), SUB("Align", m_align), SUB("Distribute", m_dist), SEP,
     { "Hide Layers", "Ctrl+,", CMD_LAYERS_HIDE }, { "Lock Layers...", "Ctrl+/", CMD_LAYERS_LOCK }, SEP,
     { "Merge Visible", "Shift+Ctrl+E", CMD_MERGE_VISIBLE }, { "Flatten Image", "", CMD_FLATTEN }, SEP,
     { "Merge Down", "Ctrl+E", CMD_MERGE_DOWN }, { "Merge Group", "", CMD_MERGE_GROUP }, END };
@@ -2360,7 +2366,7 @@ static LONG pr_kind_of(Layer *l)
 }
 
 /* Umriss der Pixel einer Ebene (Kachel-Grenzen, dann am Rand genau) */
-static BOOL layer_bounds(Layer *l, LONG *bx0, LONG *by0, LONG *bx1, LONG *by1)
+BOOL layer_bounds(Layer *l, LONG *bx0, LONG *by0, LONG *bx1, LONG *by1)
 {
     LONG tx, ty, x0 = 0x7FFF, y0 = 0x7FFF, x1 = -1, y1 = -1, x, y;
     for (ty = 0; ty < doc->th; ty++)
@@ -2943,6 +2949,10 @@ static BOOL cmd_enabled(LONG c)
         return transform_again_possible() && !transform_active();
     case CMD_NEXT_DOC: case CMD_CLOSE_ALL: case CMD_CLOSE_OTHERS:
         return ndocs > 1;
+    }
+    if (c >= CMD_DIST0 && c <= CMD_DIST_LAST) {
+        LONG pk[MAX_LAYERS];
+        return doc_picked(pk) >= 3;
     }
     return c > CMD_NONE;
 }
