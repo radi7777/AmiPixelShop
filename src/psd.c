@@ -8,9 +8,11 @@
  * Fuellebenen Volltonfarbe/Verlauf ohne Vektormaske werden editierbare Fuellebenen;
  * Formebenen (mit Vektormaske) und Musterfuellungen kommen als Pixel.
  * Pixel ausserhalb der Flaeche landen im Ueberhang der Ebene.
- * Text- und Smart-Objekt-Ebenen kommen als Pixel. Korrekturebenen Levels,
- * Hue/Saturation, Brightness/Contrast, Invert, Threshold und Posterize werden
- * uebernommen, andere als ausgeblendete leere Ebene angelegt. Einfache
+ * Text- und Smart-Objekt-Ebenen kommen als Pixel. Korrekturebenen Levels (auch je
+ * Kanal), Curves, Exposure, Vibrance, Hue/Saturation, Brightness/Contrast, Color
+ * Balance, Black & White, Photo Filter, Channel Mixer, Selective Color, Gradient Map
+ * (erster/letzter Farbstopp), Invert, Threshold und Posterize werden uebernommen,
+ * andere als ausgeblendete leere Ebene angelegt. Einfache
  * Ebenenstile (lrFX: Schlagschatten, Schein nach aussen) kommen mit.
  * Kanaele: RAW, RLE, ZIP (mit und ohne Vorhersage). Ohne Ebenenteil (oder bei anderen
  * Formaten) liefert load_psd NULL mit leerem err: dann laedt stb_image das
@@ -26,6 +28,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include "apx.h"
 
 extern char *stbi_zlib_decode_malloc_guesssize(const char *buffer, int len, int initial_size, int *outlen);
@@ -243,6 +246,8 @@ typedef struct {
     BOOL fx2;                   /* Effekte aus lfx2/lmfx (ersetzen lrFX) */
     LONG fill_cmd;              /* Fuellebene: CMD_FILL_SOLID/GRAD, Werte in adj_v */
     BOOL vmask;                 /* Vektormaske (Formebene) */
+    BOOL full;                  /* Korrektur vollstaendig in ax (statt adj_v) */
+    AdjInfo ax;
     BOOL pattern;               /* Musterfuellung */
 } Rec;
 
@@ -475,6 +480,99 @@ static void d_color(ULONG *c, ULONG key, double v)
     else return;
     x = x < 0 ? 0 : x > 255 ? 255 : x;
     *c = (*c & ~(0xFFUL << sh)) | ((ULONG)x << sh);
+}
+
+/* Wert i eines Reglersatzes (0..5 in v, danach in x) */
+static LONG *av(AdjInfo *a, LONG i) { return i < 6 ? &a->v[i] : &a->x[i - 6]; }
+
+static float rd_float(Rd *r)
+{
+    union { ULONG u; float f; } c;
+    c.u = u32(r);
+    return c.f;
+}
+
+static LONG clamp255(float v) { return v < 0.0f ? 0 : v > 255.0f ? 255 : (LONG)(v + 0.5f); }
+
+/* linear -> sRGB, 0..1 */
+static float lin2s(float c)
+{
+    if (c <= 0.0031308f)
+        return 12.92f * c;
+    return 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+}
+
+/* XYZ (D50 wie Photoshop, 0..1) -> sRGB */
+static ULONG xyz_rgb(float X, float Y, float Z)
+{
+    /* Bradford D50 -> sRGB (D65) */
+    float r = 3.1338561f * X - 1.6168667f * Y - 0.4906146f * Z;
+    float g = -0.9787684f * X + 1.9161415f * Y + 0.0334540f * Z;
+    float b = 0.0719453f * X - 0.2289914f * Y + 1.4052427f * Z;
+    return (clamp255(lin2s(r < 0 ? 0 : r) * 255.0f) << 16) | (clamp255(lin2s(g < 0 ? 0 : g) * 255.0f) << 8) |
+           clamp255(lin2s(b < 0 ? 0 : b) * 255.0f);
+}
+
+static float lab_f(float t) { return t > 0.206893f ? t * t * t : (t - 16.0f / 116.0f) / 7.787f; }
+
+static ULONG lab_rgb(float L, float A, float B)
+{
+    float fy = (L + 16.0f) / 116.0f;
+    return xyz_rgb(0.9642f * lab_f(fy + A / 500.0f), lab_f(fy), 0.8249f * lab_f(fy - B / 200.0f));
+}
+
+/* Photoshop-Farbe: Farbraum + 4 Werte (16 Bit) */
+static ULONG rd_pscolor(Rd *r)
+{
+    ULONG sp = u16(r), c[4], k;
+    for (k = 0; k < 4; k++)
+        c[k] = u16(r);
+    if (sp == 7)                /* Lab: L 0..10000, a/b -12800..12700 */
+        return lab_rgb(c[0] / 100.0f, (WORD)c[1] / 100.0f, (WORD)c[2] / 100.0f);
+    if (sp == 8)                /* Graustufen 0..10000 */
+        return 0x010101 * (ULONG)clamp255(255.0f - c[0] * 255.0f / 10000.0f);
+    return ((c[0] >> 8) << 16) | ((c[1] >> 8) << 8) | (c[2] >> 8);     /* RGB */
+}
+
+/* Vibrance (vibA), Black & White (blwh): Deskriptorwerte */
+static void adj_item(void *ctx, const ULONG *path, const LONG *li, LONG depth, ULONG key, double v, ULONG e)
+{
+    Rec *rc = ctx;
+    AdjInfo *a = &rc->ax;
+    LONG iv = d_round(v);
+    if (a->cmd == CMD_ADJ_VIBRANCE && depth == 0) {
+        if (key == K('v','i','b','r')) a->v[0] = iv;
+        else if (key == K('S','t','r','t')) a->v[1] = iv;
+    } else if (a->cmd == CMD_ADJ_BW) {
+        static const ULONG ks[6] = { K('R','d',' ',' '), K('Y','l','l','w'), K('G','r','n',' '),
+                                     K('C','y','n',' '), K('B','l',' ',' '), K('M','g','n','t') };
+        LONG k;
+        if (depth == 0) {
+            for (k = 0; k < 6; k++)
+                if (key == ks[k])
+                    a->v[k] = iv;
+            if (key == K('u','s','e','T'))
+                *av(a, 6) = iv != 0;
+        } else if (depth == 1 && path[0] == K('t','i','n','t'))
+            d_color((ULONG *)&a->x[10], key, v);    /* Tonfarbe zwischenspeichern */
+    }
+    (void)li; (void)e;
+}
+
+/* RGB -> Farbton (Grad) und Saettigung (%), HSV */
+static void rgb_hs(ULONG c, LONG *h, LONG *s)
+{
+    LONG r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    LONG mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    float hh = 0.0f;
+    *s = mx ? d * 100 / mx : 0;
+    if (d) {
+        if (mx == r) hh = 60.0f * (g - b) / d;
+        else if (mx == g) hh = 60.0f * (b - r) / d + 120.0f;
+        else hh = 60.0f * (r - g) / d + 240.0f;
+    }
+    if (hh < 0.0f) hh += 360.0f;
+    *h = (LONG)(hh + 0.5f) % 360;
 }
 
 /* Ebenenstil (lfx2, lmfx): Effekt -> Felder von LayerFx */
@@ -766,14 +864,162 @@ static Doc *parse(Rd *r, char *err)
             } else if (key == K('i','O','p','a'))
                 rc->fill = u8(r);
             else if (key == K('l','e','v','l') && len >= 12) {
-                /* Version, dann je Kanal 5 Werte; der erste Satz gilt fuer RGB */
+                /* Version, dann Saetze zu 5 Werten: RGB, dann R, G, B */
+                LONG c, n = (len - 2) / 10;
+                AdjInfo *a = &rc->ax;
+                adjust_defaults(a, CMD_ADJ_LEVELS);
                 u16(r);
-                rc->adj_v[0] = u16(r);          /* Input Black */
-                rc->adj_v[2] = u16(r);          /* Input White */
-                rc->adj_v[3] = u16(r);          /* Output Black */
-                rc->adj_v[4] = u16(r);          /* Output White */
-                rc->adj_v[1] = u16(r);          /* Gamma * 100 */
+                for (c = 0; c < 4 && c < n; c++) {
+                    LONG *l = c ? a->lv[c - 1] : a->v;
+                    l[0] = u16(r);              /* Input Black */
+                    l[2] = u16(r);              /* Input White */
+                    l[3] = u16(r);              /* Output Black */
+                    l[4] = u16(r);              /* Output White */
+                    l[1] = u16(r);              /* Gamma * 100 */
+                    if (c && !l[0] && l[2] == 255 && !l[3] && l[4] == 255 && l[1] == 100)
+                        l[1] = 0;               /* Kanal neutral */
+                }
+                if (mode == 1) {
+                    /* Graustufen: der Graukanal steht als Kanal 1 */
+                    if (a->lv[0][1])
+                        memcpy(a->v, a->lv[0], 5 * sizeof(LONG));
+                    memset(a->lv, 0, sizeof(a->lv));
+                }
                 rc->adj_cmd = CMD_ADJ_LEVELS;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('c','u','r','v') && len >= 7) {
+                /* Bitmaske der Kanaele (0 = RGB, 1..3 = R, G, B), je Kurve Punkte (aus, ein) */
+                AdjInfo *a = &rc->ax;
+                ULONG bits, b;
+                adjust_defaults(a, CMD_ADJ_CURVES);
+                u8(r);
+                u16(r);
+                bits = u32(r);
+                for (b = 0; b < 32 && !r->bad && tell(r) + 2 <= nx; b++) {
+                    LONG n, k;
+                    if (!(bits & (1UL << b)))
+                        continue;
+                    LONG c = mode == 1 ? (b <= 1 ? 0 : 4) : (LONG)b;    /* Graustufen: Kanal 1 = Grau */
+                    n = u16(r);
+                    for (k = 0; k < n; k++) {
+                        LONG o = u16(r), in = u16(r);
+                        if (c < 4 && k < CURVE_MAXPTS) {
+                            a->curves[c].x[k] = in;
+                            a->curves[c].y[k] = o;
+                        }
+                    }
+                    if (c < 4)
+                        a->curves[c].n = n < CURVE_MAXPTS ? n : CURVE_MAXPTS;
+                }
+                rc->adj_cmd = CMD_ADJ_CURVES;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('e','x','p','A') && len >= 14) {
+                AdjInfo *a = &rc->ax;
+                float ex, off, ga;
+                adjust_defaults(a, CMD_ADJ_EXPOSURE);
+                u16(r);
+                ex = rd_float(r); off = rd_float(r); ga = rd_float(r);
+                a->v[0] = (LONG)(ex * 100.0f + (ex < 0 ? -0.5f : 0.5f));
+                a->v[1] = (LONG)(off * 100.0f + (off < 0 ? -0.5f : 0.5f));
+                a->v[2] = (LONG)(ga * 100.0f + 0.5f);
+                rc->adj_cmd = CMD_ADJ_EXPOSURE;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('b','l','n','c') && len >= 19) {
+                AdjInfo *a = &rc->ax;
+                LONG g, k;
+                adjust_defaults(a, CMD_ADJ_COLORBAL);
+                for (g = 0; g < 3; g++)
+                    for (k = 0; k < 3; k++)
+                        *av(a, g * 4 + 1 + k) = (WORD)u16(r);
+                *av(a, 12) = u8(r) != 0;
+                rc->adj_cmd = CMD_ADJ_COLORBAL;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('s','e','l','c') && len >= 84) {
+                AdjInfo *a = &rc->ax;
+                LONG g, k;
+                adjust_defaults(a, CMD_ADJ_SELCOLOR);
+                u16(r);
+                *av(a, 45) = u16(r) != 0;      /* 0 relativ, 1 absolut */
+                skip(r, 8);                     /* erster Satz unbenutzt */
+                for (g = 0; g < 9; g++)
+                    for (k = 0; k < 4; k++)
+                        *av(a, g * 5 + 1 + k) = (WORD)u16(r);
+                rc->adj_cmd = CMD_ADJ_SELCOLOR;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('m','i','x','r') && len >= 44) {
+                AdjInfo *a = &rc->ax;
+                LONG g, k, m;
+                adjust_defaults(a, CMD_ADJ_CHMIX);
+                u16(r);
+                m = u16(r);
+                for (g = 0; g < 3; g++) {
+                    LONG w[5];
+                    for (k = 0; k < 5; k++)
+                        w[k] = (WORD)u16(r);
+                    *av(a, g * 5 + 1) = w[0];
+                    *av(a, g * 5 + 2) = w[1];
+                    *av(a, g * 5 + 3) = w[2];
+                    *av(a, g * 5 + 4) = w[4];
+                }
+                *av(a, 15) = m != 0;
+                rc->adj_cmd = CMD_ADJ_CHMIX;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('p','h','f','l') && len >= 17) {
+                AdjInfo *a = &rc->ax;
+                ULONG ver = u16(r), col;
+                adjust_defaults(a, CMD_ADJ_PHOTOFLT);
+                if (ver == 3) {         /* XYZ, je 32 Bit (Wert * 10000?) */
+                    float X = (LONG)u32(r) / 100000.0f, Y = (LONG)u32(r) / 100000.0f, Z = (LONG)u32(r) / 100000.0f;
+                    col = xyz_rgb(X, Y, Z);
+                } else
+                    col = rd_pscolor(r);
+                a->v[0] = col;
+                a->v[1] = (LONG)u32(r);
+                a->v[2] = u8(r) != 0;
+                rc->adj_cmd = CMD_ADJ_PHOTOFLT;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if (key == K('g','r','d','m') && len >= 12) {
+                /* Verlauf: erster und letzter Farbstopp */
+                AdjInfo *a = &rc->ax;
+                LONG n, k;
+                adjust_defaults(a, CMD_ADJ_GRADMAP);
+                u16(r);
+                a->v[2] = u8(r) != 0;           /* umgekehrt */
+                u8(r);
+                skip(r, u32(r) * 2);            /* Name */
+                n = u16(r);
+                for (k = 0; k < n && !r->bad && tell(r) + 20 <= nx; k++) {
+                    ULONG c;
+                    u32(r); u32(r);
+                    c = rd_pscolor(r);
+                    u16(r);
+                    if (k == 0) a->v[0] = c;
+                    a->v[1] = c;
+                }
+                rc->adj_cmd = CMD_ADJ_GRADMAP;
+                rc->full = TRUE;
+                rc->adjust = TRUE;
+            } else if ((key == K('v','i','b','A') || key == K('b','l','w','h')) && len >= 8) {
+                AdjInfo *a = &rc->ax;
+                adjust_defaults(a, key == K('v','i','b','A') ? CMD_ADJ_VIBRANCE : CMD_ADJ_BW);
+                if (u32(r) == 16)
+                    d_parse(r, adj_item, rc);
+                if (a->cmd == CMD_ADJ_BW) {
+                    LONG h, s;
+                    rgb_hs((ULONG)a->x[10], &h, &s);
+                    *av(a, 7) = h;
+                    *av(a, 8) = s;
+                    a->x[10] = 0;
+                }
+                rc->adj_cmd = a->cmd;
+                rc->full = TRUE;
                 rc->adjust = TRUE;
             } else if (key == K('h','u','e','2') && len >= 16) {
                 LONG colorize;
@@ -914,7 +1160,11 @@ static Doc *parse(Rd *r, char *err)
             l->kind = LK_ADJUST;
             l->mask_on = 1;
             adjust_defaults(l->adj, rc->adj_cmd);
-            if (rc->adj_cmd != CMD_ADJ_INVERT)
+            if (rc->full) {
+                *l->adj = rc->ax;
+                l->adj->cmd = rc->adj_cmd;
+                adjust_sanitize(l->adj);
+            } else if (rc->adj_cmd != CMD_ADJ_INVERT)
                 for (k2 = 0; k2 < 6; k2++)
                     l->adj->v[k2] = rc->adj_v[k2];
             if (rc->adj_cmd == CMD_ADJ_LEVELS) {
