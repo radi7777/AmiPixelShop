@@ -2782,10 +2782,31 @@ void ui_rename_layer(void)
  * die anderen nur den Namen (wie Photoshop). */
 static LONG tabx[MAX_DOCS + 1];
 
+/* Dateiname in der Titelleiste (Bildschirm bzw. Workbench-Fenster), nur bei Aenderung */
+static void update_title(void)
+{
+    static char title[128];
+    char t[128];
+    if (!win)
+        return;
+    if (doc) {
+        strcpy(t, "AmiPixelShop - ");
+        strncat(t, doc_title_of(doc), 100);
+        if (doc->modified)
+            strcat(t, "*");
+    } else
+        strcpy(t, "AmiPixelShop");
+    if (!strcmp(t, title))
+        return;
+    strcpy(title, t);
+    SetWindowTitles(win, win->Title ? (UBYTE *)title : (UBYTE *)~0, (UBYTE *)title);
+}
+
 void ui_draw_tab(void)
 {
     char buf[256], z[16];
     LONG y = MENU_H + OPT_H, x = cax, i;
+    update_title();
     fmt_zoom(z, zoom);
     fill(cax, y, caw, TAB_H, COL_PANELHD);
     gfx_clip(cax, y, cax + caw, y + TAB_H);
