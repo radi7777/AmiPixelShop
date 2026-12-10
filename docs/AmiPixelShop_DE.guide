@@ -1151,6 +1151,7 @@ Shift+Ctrl+I             Auswahl umkehren
 Shift+Ctrl+D             Erneut auswählen
 Shift+F6                 Weiche Kante (Feather)
 Shift+Ctrl+N             Neue Ebene
+Entf (Del)               Ebene löschen (ohne Auswahl) / Auswahl leeren
 Ctrl+J / Shift+Ctrl+J    Ebene durch Kopieren / durch Ausschneiden
 Ctrl+G / Shift+Ctrl+G    Gruppieren / Gruppierung aufheben
 Ctrl+E / Shift+Ctrl+E    Nach unten zusammenfügen / Sichtbare zusammenfügen

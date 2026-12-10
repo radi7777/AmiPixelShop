@@ -716,6 +716,13 @@ BOOL text_transform(Layer *l, const float *L, float sx, float sy, float dx, floa
     tx_xf = !(tx_m[0] == 1.0f && tx_m[1] == 0.0f && tx_m[2] == 0.0f && tx_m[3] == 1.0f);
     render();
     text_commit();
+    {   /* verkettete Ebenenmaske mitnehmen (eigener, angehaengter Undo-Schritt) */
+        float A[6];
+        A[0] = L[0]; A[1] = L[1]; A[2] = dx - L[0] * sx - L[1] * sy;
+        A[3] = L[2]; A[4] = L[3]; A[5] = dy - L[2] * sx - L[3] * sy;
+        mask_transform(l, A, FALSE, undo_name ? undo_name : "Transform");
+        doc_mark_all_dirty();
+    }
     return TRUE;
 }
 

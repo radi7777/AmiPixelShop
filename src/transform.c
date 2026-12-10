@@ -26,6 +26,10 @@ static Tile **tf_base;          /* Ebene ohne die schwebenden Pixel */
 static UBYTE *tf_base_own;
 static UBYTE *tf_touched;
 static ULONG *fpx;              /* schwebende Pixel, premultiplied */
+/* Vorschau mit verketteter Maske: fpx traegt die Maske schon (Maske solange aus), die
+ * echten Pixel liegen in fpx_real und werden fuer das Endergebnis zurueckgetauscht */
+static ULONG *fpx_real;
+static BOOL tf_pvmask;
 static UBYTE *fsel;             /* zugehoerige Auswahl (oder NULL) */
 static LONG fx0, fy0, fw, fh;   /* Lage der Quelle */
 static BOOL tf_hadsel;
@@ -631,6 +635,10 @@ static void render(BOOL smooth)
         build_uvmap(x0 < 0 ? 0 : x0, y0 < 0 ? 0 : y0, x1 > doc->w ? doc->w : x1, y1 > doc->h ? doc->h : y1);
     else if (tf_mode != TM_AFFINE)
         build_homography();
+    if (tf_pvmask && tf_layer->mask_on) {
+        tf_layer->mask_on = FALSE;      /* ab jetzt traegt die Vorschau die Maske */
+        doc_mark_all_dirty();
+    }
     if (tf_selonly) {
         sel_map(smooth, x0, y0, x1, y1);
         bx0 = x0; by0 = y0; bx1 = x1; by1 = y1;
@@ -699,6 +707,13 @@ static void free_state(void)
     if (tf_base_own) FreeVec(tf_base_own);
     if (tf_touched) FreeVec(tf_touched);
     if (fpx) FreeVec(fpx);
+    if (fpx_real) FreeVec(fpx_real);
+    fpx_real = NULL;
+    if (tf_pvmask) {
+        tf_layer->mask_on = TRUE;
+        tf_pvmask = FALSE;
+        doc_mark_all_dirty();
+    }
     if (fsel) FreeVec(fsel);
     tf_orig = tf_base = NULL;
     tf_base_own = tf_touched = NULL;
@@ -796,6 +811,29 @@ BOOL transform_begin(void)
             }
             fpx[y * fw + x] = premul(p);
         }
+    /* ganze Ebene mit verketteter, sichtbarer Maske: Vorschau zeigt die Maske gleich mit */
+    if (!tf_hadsel && tf_layer->mask && tf_layer->mask_on && !tf_layer->mask_unlink &&
+        (fpx_real = AllocVec(fw * fh * 4, MEMF_ANY))) {
+        CopyMem(fpx, fpx_real, fw * fh * 4);
+        for (y = 0; y < fh; y++) {
+            LONG gy = fy0 + y;
+            for (x = 0; x < fw; x++) {
+                LONG gx = fx0 + x;
+                const Tile *mt = mask_tile(tf_layer, (gy >> TILE_SHIFT) * doc->tw + (gx >> TILE_SHIFT));
+                ULONG m = mt ? mt->px[((gy & TILE_MASK) << TILE_SHIFT) | (gx & TILE_MASK)] & 0xFF : 255;
+                if (m != 255) {
+                    ULONG p = fpx[y * fw + x], k = m * 257;
+                    /* premultiplied: alle vier Kanaele gleich skalieren */
+                    fpx[y * fw + x] =
+                        ((((p >> 24) * k + 0x8080) >> 16) << 24) |
+                        (((((p >> 16) & 0xFF) * k + 0x8080) >> 16) << 16) |
+                        (((((p >> 8) & 0xFF) * k + 0x8080) >> 16) << 8) |
+                        (((p & 0xFF) * k + 0x8080) >> 16);
+                }
+            }
+        }
+        tf_pvmask = TRUE;       /* Maske wird erst mit der ersten Vorschau abgeschaltet */
+    }
     tcx = fx0 + fw * 0.5f;
     tcy = fy0 + fh * 0.5f;
     tsx = tsy = 1.0f;
@@ -1044,6 +1082,14 @@ void transform_apply(void)
     }
     if (tf_text)
         doc_rasterize_text(tf_layer);   /* Distort/Perspective/Warp: wie Photoshop zu Pixeln */
+    if (tf_pvmask) {
+        /* echte Pixel zurueck, Maske wieder an; die Maske folgt unten mit tf_mask */
+        FreeVec(fpx);
+        fpx = fpx_real;
+        fpx_real = NULL;
+        tf_layer->mask_on = TRUE;
+        tf_pvmask = FALSE;
+    }
     render(TRUE);               /* endgueltig in voller Qualitaet */
     doc_cache_drop();
     n = doc->tw * doc->th;

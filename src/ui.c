@@ -1876,6 +1876,7 @@ static void down_arrow(LONG x, LONG y, ULONG c)
 
 /* Ziehen in der Ebenenliste */
 static LONG ldrag_from = -1, ldrag_y0, ldrag_slot = -1;
+static BOOL ldrag_trash;      /* beim Ziehen ueber dem Muelleimer */
 static BOOL ldragging;
 static ULONG last_row_click;
 static LONG last_row;
@@ -4092,6 +4093,16 @@ void ui_mouse_move(LONG x, LONG y)
     if (ldrag_from >= 0) {
         if (!ldragging && (y - ldrag_y0 > 4 || ldrag_y0 - y > 4))
             ldragging = TRUE;
+        if (ldragging && y >= ly_foot + 4 && y < ly_foot + 22 && x >= SW - 34 && x < SW - 8) {
+            /* ueber dem Muelleimer: beim Loslassen loeschen */
+            if (!ldrag_trash || ldrag_slot != -1) {
+                ldrag_trash = TRUE;
+                ldrag_slot = -1;
+                ui_draw_panels();
+            }
+            return;
+        }
+        ldrag_trash = FALSE;
         if (ldragging) {
             LONG row = (y - ly_list) / ROW_H, off = (y - ly_list) - row * ROW_H, slot;
             BOOL into = FALSE;
@@ -4134,7 +4145,18 @@ void ui_mouse_up(void)
         return;
     }
     if (ldrag_from >= 0) {
-        if (ldragging && ldrag_slot >= 0) {
+        if (ldragging && ldrag_trash) {
+            /* wie Photoshop: Ebene (bzw. Gruppe) auf den Muelleimer gezogen */
+            if (ldrag_from < doc->nlayers) {
+                if (doc->active != ldrag_from && !doc->layers[ldrag_from]->picked) {
+                    LONG k;
+                    for (k = 0; k < doc->nlayers; k++)
+                        doc->layers[k]->picked = 0;
+                    doc->active = ldrag_from;
+                }
+                do_command(CMD_LAYER_DEL);
+            }
+        } else if (ldragging && ldrag_slot >= 0) {
             /* Block (Ebene oder Gruppe) ueber die Zeile bzw. in die Gruppe legen */
             LONG top = ldrag_from, size = layer_block(top), bot = top - size + 1, dest, nd;
             LONG t = ldrag_slot < ndisp ? disp[ldrag_slot] : -1;
@@ -4159,6 +4181,7 @@ void ui_mouse_up(void)
             }
         }
         ldrag_into = FALSE;
+        ldrag_trash = FALSE;
         ldrag_from = -1;
         ldragging = FALSE;
         ldrag_slot = -1;

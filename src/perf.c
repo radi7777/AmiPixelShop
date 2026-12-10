@@ -339,6 +339,14 @@ static void lt_reveal(Layer *l, LONG x0, LONG y0, LONG x1, LONG y1)
     mask_compact(doc, l);
 }
 
+static LONG lt_mask_at(Layer *l, LONG x, LONG y)
+{
+    const Tile *t = mask_tile(l, (y >> TILE_SHIFT) * doc->tw + (x >> TILE_SHIFT));
+    if (!t)
+        return l->mask_black ? 0 : 255;
+    return t->px[((y & (TILE_SIZE - 1)) << TILE_SHIFT) + (x & (TILE_SIZE - 1))] & 0xFF;
+}
+
 void layer_test(const char *outdir)
 {
     char path[256], err[80];
@@ -425,6 +433,21 @@ void layer_test(const char *outdir)
     doc_process_dirty();
     sprintf(path, "%s/before.png", outdir);
     if (!file_save(doc, path, err)) Printf("save: %s\n", (ULONG)err);
+    {   /* verkettete schwarze Maske verschieben: ausserhalb des Fensters muss sie schwarz bleiben */
+        static const float A[6] = { 1, 0, 10, 0, 1, 0 };
+        Layer *ml = doc->layers[doc->active];
+        LONG mb = ml->mask_black, b155 = lt_mask_at(ml, 155, 70), b299 = lt_mask_at(ml, 299, 70);
+        mask_transform(ml, A, TRUE, "Test");
+        Printf("MTRN %s (black %ld)\n",
+               (ULONG)(lt_mask_at(ml, 5, 5) == 0 && lt_mask_at(ml, 165, 70) == b155 &&
+                       lt_mask_at(ml, 309, 70) == b299 && lt_mask_at(ml, 155, 70) == 0 ? "ok" : "FAIL"), mb);
+        {   /* zurueckschieben (naechster Nachbar, ganzzahlig = exakt) */
+            static const float B[6] = { 1, 0, -10, 0, 1, 0 };
+            mask_transform(ml, B, TRUE, "Test");
+            PutStr(lt_mask_at(ml, 155, 70) == b155 && lt_mask_at(ml, 299, 70) == b299 ? "MTRN back ok\n" : "MTRN back FAIL\n");
+        }
+        undo_clear();
+    }
     {   /* Gegenprobe: alle Maskenkacheln echt angelegt (wie vor mask_black) */
         LONG k;
         for (k = 0; k < doc->nlayers; k++)

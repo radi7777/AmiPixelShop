@@ -1079,6 +1079,7 @@ Shift+Ctrl+I             Inverse selection
 Shift+Ctrl+D             Reselect
 Shift+F6                 Feather
 Shift+Ctrl+N             New layer
+Del                      Delete layer (no selection) / clear selection
 Ctrl+J / Shift+Ctrl+J    Layer via Copy / via Cut
 Ctrl+G / Shift+Ctrl+G    Group / Ungroup
 Ctrl+E / Shift+Ctrl+E    Merge Down / Merge Visible

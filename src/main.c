@@ -1172,7 +1172,11 @@ static BOOL handle_key(UWORD code, UWORD qual)
             do_command(CMD_NEXT_DOC);
         return FALSE;
     case 0x46:                  /* Entf */
-        do_command(CMD_ERASE);
+        /* wie Photoshop: mit Auswahl Inhalt loeschen, ohne Auswahl die Ebene(n) */
+        if (doc->hassel || transform_active() || moving || painting)
+            do_command(CMD_ERASE);
+        else if (doc->nlayers > 1)
+            do_command(CMD_LAYER_DEL);
         return FALSE;
     case 0x7A:                  /* Mausrad */
         view_zoom_step(1, mouse_x, mouse_y);
@@ -2711,6 +2715,7 @@ void do_command(LONG c)
             doc_delete_picked();
         else
             doc_delete_layer();
+        doc->edit_mask = FALSE;     /* neue aktive Ebene: Pixel, nicht deren Maske */
         after_edit();
         break;
     case CMD_LAYER_DEL_HIDDEN:
