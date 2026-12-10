@@ -4,6 +4,9 @@
  * Unterstuetzt: RGB und Graustufen, 8 Bit, unkomprimiert oder RLE (PackBits).
  * Uebernommen werden Ebenen mit Name (Unicode), Deckkraft, Fill, Sichtbarkeit,
  * Fuellmethode, Schnittmaske, Ebenenmaske und Gruppen (auch Pass Through).
+ * Ebenenstile aus lfx2/lmfx (Deskriptor): alle Effekte, die AmiPixelShop kennt.
+ * Fuellebenen Volltonfarbe/Verlauf ohne Vektormaske werden editierbare Fuellebenen;
+ * Formebenen (mit Vektormaske) und Musterfuellungen kommen als Pixel.
  * Pixel ausserhalb der Flaeche landen im Ueberhang der Ebene.
  * Text- und Smart-Objekt-Ebenen kommen als Pixel. Korrekturebenen Levels,
  * Hue/Saturation, Brightness/Contrast, Invert, Threshold und Posterize werden
@@ -237,6 +240,10 @@ typedef struct {
     LONG adj_v[6];
     LayerFx fx;
     BOOL has_fx;
+    BOOL fx2;                   /* Effekte aus lfx2/lmfx (ersetzen lrFX) */
+    LONG fill_cmd;              /* Fuellebene: CMD_FILL_SOLID/GRAD, Werte in adj_v */
+    BOOL vmask;                 /* Vektormaske (Formebene) */
+    BOOL pattern;               /* Musterfuellung */
 } Rec;
 
 /* Farbe aus 2 Byte Farbraum + 4 x 2 Byte (16 Bit je Kanal) */
@@ -312,6 +319,258 @@ static void read_lrfx(Rd *r, Rec *rc, LONG end)
         }
         seek_to(r, nx);
     }
+}
+
+/* ---------- Photoshop-Deskriptoren (lfx2, lmfx, SoCo, GdFl) ----------
+ * Werte werden mit ihrem Pfad (Schluessel der umgebenden Objekte, je die ersten
+ * 4 Zeichen) an eine Rueckruffunktion gegeben. */
+#define DMAX 8
+typedef struct {
+    ULONG path[DMAX];           /* Schluessel der Ebenen */
+    LONG li[DMAX];              /* Listenindex je Ebene (-1: kein Listenelement) */
+    LONG depth;
+    void (*fn)(void *ctx, const ULONG *path, const LONG *li, LONG depth, ULONG key, double v, ULONG e);
+    void *ctx;
+} Desc;
+
+static LONG psd_angle = 120;   /* globales Licht (Ressource 1037) */
+
+static ULONG d_key(Rd *r)
+{
+    ULONG n = u32(r), k = 0, i;
+    if (!n)
+        return u32(r);
+    for (i = 0; i < n; i++) {
+        ULONG c = u8(r);
+        if (i < 4)
+            k |= c << (24 - 8 * i);
+    }
+    for (; i < 4; i++)
+        k |= (ULONG)' ' << (24 - 8 * i);
+    return k;
+}
+
+static double d_double(Rd *r)
+{
+    union { UBYTE b[8]; double d; } u;
+    rd_bytes(r, u.b, 8);        /* Big-Endian wie der 68k */
+    return u.d;
+}
+
+static BOOL d_object(Rd *r, Desc *ds);
+
+static BOOL d_value(Rd *r, Desc *ds, ULONG key, ULONG type)
+{
+    if (r->bad || ds->depth >= DMAX - 1)
+        return FALSE;
+    switch (type) {
+    case K('O','b','j','c'): case K('G','l','b','O'): {
+        BOOL ok;
+        ds->path[ds->depth] = key;
+        ds->depth++;
+        ds->li[ds->depth] = -1;
+        skip(r, u32(r) * 2);    /* Name */
+        d_key(r);               /* Klasse */
+        ok = d_object(r, ds);
+        ds->depth--;
+        return ok; }
+    case K('V','l','L','s'): {
+        ULONG n = u32(r), i;
+        for (i = 0; i < n && !r->bad; i++) {
+            ULONG t = u32(r);
+            ds->li[ds->depth] = i;
+            if (!d_value(r, ds, key, t))
+                return FALSE;
+        }
+        ds->li[ds->depth] = -1;
+        return TRUE; }
+    case K('d','o','u','b'):
+        ds->fn(ds->ctx, ds->path, ds->li, ds->depth, key, d_double(r), 0);
+        return TRUE;
+    case K('U','n','t','F'):
+        u32(r);
+        ds->fn(ds->ctx, ds->path, ds->li, ds->depth, key, d_double(r), 0);
+        return TRUE;
+    case K('U','n','F','l'): {
+        ULONG n;
+        u32(r);
+        n = u32(r);
+        skip(r, n * 8);
+        return TRUE; }
+    case K('l','o','n','g'):
+        ds->fn(ds->ctx, ds->path, ds->li, ds->depth, key, (double)(LONG)u32(r), 0);
+        return TRUE;
+    case K('c','o','m','p'):
+        skip(r, 8);
+        return TRUE;
+    case K('b','o','o','l'):
+        ds->fn(ds->ctx, ds->path, ds->li, ds->depth, key, (double)u8(r), 0);
+        return TRUE;
+    case K('e','n','u','m'): {
+        ULONG e;
+        d_key(r);
+        e = d_key(r);
+        ds->fn(ds->ctx, ds->path, ds->li, ds->depth, key, 0.0, e);
+        return TRUE; }
+    case K('T','E','X','T'):
+        skip(r, u32(r) * 2);
+        return TRUE;
+    case K('t','y','p','e'): case K('G','l','b','C'):
+        skip(r, u32(r) * 2);
+        d_key(r);
+        return TRUE;
+    case K('t','d','t','a'): case K('a','l','i','s'): case K('P','t','h',' '):
+        skip(r, u32(r));
+        return TRUE;
+    case K('o','b','j',' '): {
+        ULONG n = u32(r), i;
+        for (i = 0; i < n && !r->bad; i++) {
+            ULONG t = u32(r);
+            if (t == K('p','r','o','p')) { skip(r, u32(r) * 2); d_key(r); d_key(r); }
+            else if (t == K('C','l','s','s')) { skip(r, u32(r) * 2); d_key(r); }
+            else if (t == K('E','n','m','r')) { skip(r, u32(r) * 2); d_key(r); d_key(r); d_key(r); }
+            else if (t == K('r','e','l','e')) { skip(r, u32(r) * 2); d_key(r); u32(r); }
+            else if (t == K('I','d','n','t') || t == K('i','n','d','x')) u32(r);
+            else if (t == K('n','a','m','e')) { skip(r, u32(r) * 2); d_key(r); skip(r, u32(r) * 2); }
+            else return FALSE;
+        }
+        return TRUE; }
+    }
+    return FALSE;               /* unbekannter Typ: Rest nicht lesbar */
+}
+
+static BOOL d_object(Rd *r, Desc *ds)
+{
+    ULONG n = u32(r), i;
+    for (i = 0; i < n && !r->bad; i++) {
+        ULONG key = d_key(r), type = u32(r);
+        if (!d_value(r, ds, key, type))
+            return FALSE;
+    }
+    return !r->bad;
+}
+
+/* Deskriptor ab der aktuellen Stelle (Version 16 schon gelesen) */
+static void d_parse(Rd *r, void (*fn)(void *, const ULONG *, const LONG *, LONG, ULONG, double, ULONG), void *ctx)
+{
+    Desc ds;
+    memset(&ds, 0, sizeof(ds));
+    ds.fn = fn;
+    ds.ctx = ctx;
+    ds.li[0] = -1;
+    skip(r, u32(r) * 2);
+    d_key(r);
+    d_object(r, &ds);
+}
+
+static LONG d_round(double v) { return (LONG)(v < 0 ? v - 0.5 : v + 0.5); }
+
+/* Farbe aus Rd/Grn/Bl in *c einsetzen */
+static void d_color(ULONG *c, ULONG key, double v)
+{
+    LONG x = d_round(v), sh;
+    if (key == K('R','d',' ',' ')) sh = 16;
+    else if (key == K('G','r','n',' ')) sh = 8;
+    else if (key == K('B','l',' ',' ')) sh = 0;
+    else return;
+    x = x < 0 ? 0 : x > 255 ? 255 : x;
+    *c = (*c & ~(0xFFUL << sh)) | ((ULONG)x << sh);
+}
+
+/* Ebenenstil (lfx2, lmfx): Effekt -> Felder von LayerFx */
+static void fx_item(void *ctx, const ULONG *path, const LONG *li, LONG depth, ULONG key, double v, ULONG e)
+{
+    Rec *rc = ctx;
+    LayerFx *f = &rc->fx;
+    ULONG fxk;
+    LONG iv = d_round(v);
+    BOOL glob = FALSE;
+    if (depth == 0) {
+        if (key == K('m','a','s','t'))      /* masterFXSwitch */
+            f->hidden = !iv;
+        return;
+    }
+    if (li[0] > 0)
+        return;                 /* mehrere gleiche Effekte (lmfx): nur der erste */
+    fxk = path[0];
+    if (depth >= 2 && path[1] == K('C','l','r',' ')) {
+        ULONG *c = NULL;
+        if (fxk == K('D','r','S','h') || fxk == K('d','r','o','p')) c = &f->sh_color;
+        else if (fxk == K('I','r','S','h') || fxk == K('i','n','n','e')) c = &f->is_color;
+        else if (fxk == K('O','r','G','l')) c = &f->gl_color;
+        else if (fxk == K('I','r','G','l')) c = &f->ig_color;
+        else if (fxk == K('C','h','F','X')) c = &f->sa_color;
+        else if (fxk == K('S','o','F','i') || fxk == K('s','o','l','i')) c = &f->co_color;
+        else if (fxk == K('F','r','F','X') || fxk == K('f','r','a','m')) c = &f->st_color;
+        if (c)
+            d_color(c, key, v);
+        return;
+    }
+    if ((fxk == K('G','r','F','l') || fxk == K('g','r','a','d')) && depth >= 3 && path[1] == K('G','r','a','d')) {
+        /* Verlauf: Farbstopps; erster -> Start, letzter -> Ende */
+        if (path[2] == K('C','l','r','s') && depth >= 4 && path[3] == K('C','l','r',' '))
+            d_color(li[2] == 0 ? &f->go_c0 : &f->go_c1, key, v);
+        return;
+    }
+    if (depth != 1)
+        return;
+    if (key == K('u','g','l','g'))
+        glob = iv != 0;
+#define FXSET(on_, op_, ang_, dist_, size_) \
+    if (key == K('e','n','a','b')) { on_ = iv != 0; rc->has_fx |= iv != 0; } \
+    else if (key == K('O','p','c','t')) op_ = iv; \
+    else if (key == K('l','a','g','l')) ang_ = iv; \
+    else if (key == K('D','s','t','n')) dist_ = iv; \
+    else if (key == K('b','l','u','r')) size_ = iv; \
+    else if (glob) ang_ = psd_angle;
+    {
+        LONG dummy = 0;
+        if (fxk == K('D','r','S','h') || fxk == K('d','r','o','p')) { FXSET(f->sh_on, f->sh_opacity, f->sh_angle, f->sh_dist, f->sh_size) }
+        else if (fxk == K('I','r','S','h') || fxk == K('i','n','n','e')) { FXSET(f->is_on, f->is_opacity, f->is_angle, f->is_dist, f->is_size) }
+        else if (fxk == K('O','r','G','l')) { FXSET(f->gl_on, f->gl_opacity, dummy, dummy, f->gl_size) }
+        else if (fxk == K('I','r','G','l')) { FXSET(f->ig_on, f->ig_opacity, dummy, dummy, f->ig_size) }
+        else if (fxk == K('C','h','F','X')) { FXSET(f->sa_on, f->sa_opacity, f->sa_angle, f->sa_dist, f->sa_size) }
+        else if (fxk == K('S','o','F','i') || fxk == K('s','o','l','i')) { FXSET(f->co_on, f->co_opacity, dummy, dummy, dummy) }
+        else if (fxk == K('F','r','F','X') || fxk == K('f','r','a','m')) {
+            FXSET(f->st_on, f->st_opacity, dummy, dummy, dummy)
+            else if (key == K('S','z',' ',' ')) f->st_size = iv;
+        } else if (fxk == K('G','r','F','l') || fxk == K('g','r','a','d')) {
+            FXSET(f->go_on, f->go_opacity, dummy, dummy, dummy)
+            else if (key == K('A','n','g','l')) f->go_angle = iv;
+            else if (key == K('R','v','r','s')) f->go_reverse = iv != 0;
+        } else if (fxk == K('e','b','b','l')) {
+            FXSET(f->bv_on, dummy, f->bv_angle, dummy, f->bv_size)
+            else if (key == K('h','g','l','O')) f->bv_hi_op = iv;
+            else if (key == K('s','d','w','O')) f->bv_sh_op = iv;
+            else if (key == K('s','r','g','R')) f->bv_depth = iv;
+        }
+        (void)dummy;
+    }
+#undef FXSET
+    (void)e;
+}
+
+/* Fuellebene SoCo / GdFl -> Werte wie CMD_FILL_SOLID / CMD_FILL_GRAD */
+static void fill_item(void *ctx, const ULONG *path, const LONG *li, LONG depth, ULONG key, double v, ULONG e)
+{
+    Rec *rc = ctx;
+    if (depth >= 1 && path[depth - 1] == K('C','l','r',' ')) {
+        if (rc->fill_cmd == CMD_FILL_SOLID)
+            d_color((ULONG *)&rc->adj_v[0], key, v);
+        else if (depth >= 3 && path[0] == K('G','r','a','d') && path[1] == K('C','l','r','s'))
+            d_color((ULONG *)&rc->adj_v[li[1] == 0 ? 0 : 1], key, v);
+        return;
+    }
+    if (depth != 0 || rc->fill_cmd != CMD_FILL_GRAD)
+        return;
+    if (key == K('A','n','g','l'))
+        rc->adj_v[2] = d_round(v);
+    else if (key == K('S','c','l',' '))
+        rc->adj_v[3] = d_round(v);
+    else if (key == K('T','y','p','e'))
+        rc->adj_v[4] = e == K('R','d','l',' ');
+    else if (key == K('R','v','r','s'))
+        rc->adj_v[5] = d_round(v) != 0;
 }
 
 /* Pixel einer Ebene (Rechteck) auf Kacheln und Ueberhang verteilen */
@@ -398,7 +657,27 @@ static Doc *parse(Rd *r, char *err)
     if (depth != 8 || (mode != 3 && mode != 1) || w < 1 || h < 1 || w > 16000 || h > 16000)
         return NULL;            /* stb_image versuchen */
     skip(r, u32(r));            /* Farbmodus-Daten */
-    skip(r, u32(r));            /* Bild-Ressourcen */
+    {
+        /* Bild-Ressourcen: nur das globale Licht (1037) */
+        LONG rend = (LONG)u32(r);
+        rend += tell(r);
+        psd_angle = 120;
+        while (tell(r) + 12 <= rend && !r->bad) {
+            ULONG id, sz, nl2;
+            if (u32(r) != K('8','B','I','M'))
+                break;
+            id = u16(r);
+            nl2 = u8(r);
+            skip(r, nl2 + !(nl2 & 1));      /* Pascal-Name, gerade aufgefuellt */
+            sz = u32(r);
+            if (id == 1037 && sz >= 4) {
+                psd_angle = (LONG)u32(r);
+                sz -= 4;
+            }
+            skip(r, sz + (sz & 1));
+        }
+        seek_to(r, rend);
+    }
     lmlen = u32(r);
     lmend = tell(r) + lmlen;
     if (r->bad || !lmlen)
@@ -523,18 +802,49 @@ static Doc *parse(Rd *r, char *err)
                 rc->adj_v[0] = u16(r);
                 rc->adj_cmd = CMD_ADJ_POSTER;
                 rc->adjust = TRUE;
-            } else if (key == K('l','r','F','X') && len >= 4)
+            } else if (key == K('l','r','F','X') && len >= 4 && !rc->fx2)
                 read_lrfx(r, rc, tell(r) + len);
+            else if ((key == K('l','f','x','2') || key == K('l','m','f','x')) && len >= 16) {
+                /* volle Ebenenstile: Deskriptor (lmfx ersetzt lfx2) */
+                u32(r);
+                if (u32(r) == 16) {
+                    memset(&rc->fx, 0, sizeof(rc->fx));
+                    rc->has_fx = FALSE;
+                    rc->fx2 = TRUE;
+                    d_parse(r, fx_item, rc);
+                }
+            } else if ((key == K('S','o','C','o') || key == K('G','d','F','l')) && len >= 8) {
+                LONG k2;
+                rc->fill_cmd = key == K('S','o','C','o') ? CMD_FILL_SOLID : CMD_FILL_GRAD;
+                for (k2 = 0; k2 < 6; k2++)
+                    rc->adj_v[k2] = 0;
+                rc->adj_v[1] = 0xFFFFFF;
+                rc->adj_v[3] = 100;
+                rc->adjust = TRUE;
+                if (u32(r) == 16)
+                    d_parse(r, fill_item, rc);
+                rc->adj_cmd = rc->fill_cmd;
+            }
             else if (key == K('l','e','v','l') || key == K('c','u','r','v') || key == K('h','u','e','2') ||
                      key == K('b','r','i','t') || key == K('n','v','r','t') || key == K('p','o','s','t') ||
                      key == K('t','h','r','s') || key == K('b','l','n','c') || key == K('s','e','l','c') ||
                      key == K('m','i','x','r') || key == K('e','x','p','A') || key == K('v','i','b','A') ||
                      key == K('p','h','f','l') || key == K('g','r','d','m') || key == K('C','g','E','d') ||
-                     key == K('S','o','C','o') || key == K('G','d','F','l') || key == K('P','t','F','l'))
+                     key == K('P','t','F','l'))
                 rc->adjust = TRUE;
+            if (key == K('v','m','s','k') || key == K('v','s','m','s'))
+                rc->vmask = TRUE;
+            if (key == K('P','t','F','l'))
+                rc->pattern = TRUE;
             seek_to(r, nx);
         }
         seek_to(r, eend);
+        if ((rc->fill_cmd && rc->vmask) || rc->pattern) {
+            /* Formebene bzw. Muster: die mitgespeicherten Pixel uebernehmen */
+            rc->adjust = FALSE;
+            rc->adj_cmd = 0;
+            rc->fill_cmd = 0;
+        }
         if (rc->bkey == K('p','a','s','s'))
             rc->pass = TRUE;
         if (rc->section != 3)
@@ -560,7 +870,12 @@ static Doc *parse(Rd *r, char *err)
         Layer *l;
         LONG chstart = tell(r), off = 0;
 
-        if (lw < 0 || lh < 0 || lw > 30000 || lh > 30000 || mw > 30000 || mh > 30000)
+        if (lw < 0 || lh < 0) {
+            lw = lh = 0;        /* leere Ebene (Photoshop schreibt z. B. 0 x -1) */
+            rc->right = rc->left;
+            rc->bottom = rc->top;
+        }
+        if (lw > 30000 || lh > 30000 || mw > 30000 || mh > 30000)
             goto damaged;
         if (rc->section == 3) {         /* Gruppenende (unten): Inhalt beginnt */
             for (k = 0; k < rc->nch; k++)
