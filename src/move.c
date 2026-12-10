@@ -34,6 +34,7 @@ static LONG nslot;
 static BOOL mv_group;
 static BOOL mv_first;            /* erster Schritt: uebernommene Kacheln neu zeichnen */
 static BOOL mv_stolen, mv_shifted;  /* Originale uebernommen statt kopiert / schon verschoben */
+static LONG mv_hi;              /* oberste bewegte Ebene: was darueber liegt, bleibt gleich */
 
 static void use_slot(LONG k)
 {
@@ -382,6 +383,10 @@ void move_begin(void)
         }
         if (!nslot)
             return;
+        mv_hi = 0;
+        for (q = 0; q < np; q++)
+            if (pk[q] > mv_hi)
+                mv_hi = pk[q];
         mv_group = TRUE;
         mv_stolen = TRUE;
         mv_shifted = FALSE;
@@ -440,6 +445,7 @@ gfail:
                 goto fail;
         }
     mv_active = TRUE;
+    mv_hi = doc->active;
     doc_cache_below(doc->active);
     if (!mv_float && !mv_layer->mask_unlink)
         mm_begin(mv_layer);
@@ -585,6 +591,9 @@ void move_update(LONG dx, LONG dy)
         view_ants_rebuild();
         return;
     }
+    /* ab dem zweiten Schritt (Ziehen): Ebenen darueber einmal vorberechnen, wenn moeglich */
+    if (mv_shifted && !doc->acache)
+        doc_cache_above(mv_hi);
     cur_dx = dx;
     cur_dy = dy;
     mv_first = !mv_shifted;
@@ -675,6 +684,8 @@ void move_end(void)
     UndoRec *u;
     if (!mv_active)
         return;
+    if (doc->acache)
+        doc_mark_all_dirty();   /* einmal exakt neu rechnen (Zwischenspeicher rundet anders) */
     doc_cache_drop();
     if (mm_only) {
         mm_end(FALSE);

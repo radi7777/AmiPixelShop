@@ -220,6 +220,9 @@ typedef struct Doc {
     ULONG *bcache;              /* Komposit der Ebenen 0..bcache_upto-1 (waehrend Ziehen/Vorschau) */
     UBYTE *bstate;
     LONG bcache_upto;
+    ULONG *acache;              /* Komposit der Ebenen acache_from.. (nur Normal, waehrend Ziehen) */
+    UBYTE *astate;
+    LONG acache_from;
     LONG nguides;               /* Hilfslinien: Lage in Dokumentpixeln */
     LONG guide[MAX_GUIDES];
     UBYTE gvert[MAX_GUIDES];    /* 1 = senkrecht (x), 0 = waagerecht (y) */
@@ -596,6 +599,7 @@ const char *adjust_name(LONG cmd);
 /* doc.c: Gruppen und Korrekturebenen */
 void doc_cache_below(LONG upto);
 void doc_cache_drop(void);
+void doc_cache_above(LONG hi);
 void filter_free(void);
 LONG layer_block(LONG i);
 LONG clip_base(LONG i);

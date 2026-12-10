@@ -597,6 +597,8 @@ void doc_free(Doc *d)
         if (d->asel[i]) FreeVec(d->asel[i]);
     if (d->bcache) FreeVec(d->bcache);
     if (d->bstate) FreeVec(d->bstate);
+    if (d->acache) FreeVec(d->acache);
+    if (d->astate) FreeVec(d->astate);
     if (d->wpath) FreeVec(d->wpath);
     if (d->qpal) FreeVec(d->qpal);
     if (d->fixpal) FreeVec(d->fixpal);
@@ -1234,13 +1236,90 @@ void doc_cache_below(LONG upto)
     doc->bcache_upto = upto;
 }
 
+/* Ebenen ueber hi zwischenspeichern, wenn ihr Ergebnis nicht vom Untergrund abhaengt:
+ * nur Fuellmethode Normal (Gruppen Normal oder Hindurchwirken), keine Korrekturen, keine
+ * Effekte, keine Schnittmaske auf etwas darunter. Dann gilt (Normal ist assoziativ)
+ * Komposit = Darueber-Puffer ueber (Rest), bis auf Rundung (+-1; move_end rechnet danach
+ * einmal exakt). Sonst bleibt alles wie bisher. */
+void doc_cache_above(LONG hi)
+{
+    LONG from = hi, i, tx, ty, y;
+    if (doc->acache || hi < 0)
+        return;
+    while (from < doc->nlayers && doc->layers[from]->depth != 0)
+        from++;                 /* Ende des obersten Blocks, der hi enthaelt */
+    from++;
+    if (from >= doc->nlayers)
+        return;                 /* nichts darueber */
+    for (i = from; i < doc->nlayers; i++) {
+        Layer *l = doc->layers[i];
+        if (!l->visible)
+            continue;
+        if (l->kind == LK_GROUP) {
+            if (!l->pass && l->mode != BM_NORMAL)
+                return;
+            continue;
+        }
+        if (l->kind != LK_PIXEL || l->mode != BM_NORMAL || fx_active(l->fx))
+            return;
+        if (l->clip && clip_base(i) >= 0 && clip_base(i) < from)
+            return;
+    }
+    doc->acache = AllocVec(doc->w * doc->h * 4, MEMF_ANY);
+    doc->astate = AllocVec(doc->tw * doc->th, MEMF_ANY);
+    if (!doc->acache || !doc->astate) {
+        if (doc->acache) FreeVec(doc->acache);
+        if (doc->astate) FreeVec(doc->astate);
+        doc->acache = NULL;
+        doc->astate = NULL;
+        return;
+    }
+    for (ty = 0; ty < doc->th; ty++)
+        for (tx = 0; tx < doc->tw; tx++) {
+            LONG x0 = tx << TILE_SHIFT, y0 = ty << TILE_SHIFT, vw = doc->w - x0, vh = doc->h - y0;
+            LONG st = TF_EMPTY;
+            ULONG *dst = doc->acache + y0 * doc->w + x0;
+            if (vw > TILE_SIZE) vw = TILE_SIZE;
+            if (vh > TILE_SIZE) vh = TILE_SIZE;
+            comp_range(dst, doc->w, from, doc->nlayers - 1, 0, ty * doc->tw + tx, vw, vh, &st);
+            if (st == TF_EMPTY)
+                for (y = 0; y < vh; y++)
+                    memset(dst + y * doc->w, 0, vw * 4);
+            doc->astate[ty * doc->tw + tx] = (UBYTE)st;
+        }
+    doc->acache_from = from;
+}
+
 void doc_cache_drop(void)
 {
     if (doc->bcache) FreeVec(doc->bcache);
     if (doc->bstate) FreeVec(doc->bstate);
+    if (doc->acache) FreeVec(doc->acache);
+    if (doc->astate) FreeVec(doc->astate);
     doc->bcache = NULL;
     doc->bstate = NULL;
     doc->bcache_upto = 0;
+    doc->acache = NULL;
+    doc->astate = NULL;
+    doc->acache_from = 0;
+}
+
+/* d = s + d * (1 - sa), beide vormultipliziert */
+static void span_pm_over(ULONG *d, const ULONG *s, LONG n)
+{
+    LONG i;
+    for (i = 0; i < n; i++) {
+        ULONG p = s[i], q, a = p >> 24, inv;
+        if (!a)
+            continue;
+        if (a == 255) {
+            d[i] = p;
+            continue;
+        }
+        inv = 256 - (a + (a >> 7));
+        q = d[i];
+        d[i] = p + ((((q & 0xFF00FF) * inv) >> 8) & 0xFF00FF) + ((((q >> 8) & 0xFF00FF) * inv) & 0xFF00FF00);
+    }
 }
 
 static void flatten_tile(LONG tx, LONG ty)
@@ -1254,16 +1333,33 @@ static void flatten_tile(LONG tx, LONG ty)
     if (vw > TILE_SIZE) vw = TILE_SIZE;
     if (vh > TILE_SIZE) vh = TILE_SIZE;
 
-    if (doc->bcache && doc->bcache_upto <= doc->nlayers) {
-        /* Unterbau aus dem Zwischenspeicher, nur der Rest wird gemischt */
-        const ULONG *src = doc->bcache + y0 * doc->w + x0;
-        state = doc->bstate[idx];
-        if (state != TF_EMPTY)
-            for (y = 0; y < vh; y++)
-                memcpy(dst + y * doc->w, src + y * doc->w, vw * 4);
-        comp_range(dst, doc->w, doc->bcache_upto, doc->nlayers - 1, 0, idx, vw, vh, &state);
-    } else
-        comp_range(dst, doc->w, 0, doc->nlayers - 1, 0, idx, vw, vh, &state);
+    {
+        LONG top = doc->acache && doc->acache_from <= doc->nlayers ? doc->acache_from - 1 : doc->nlayers - 1;
+        if (doc->bcache && doc->bcache_upto <= top + 1) {
+            /* Unterbau aus dem Zwischenspeicher, nur der Rest wird gemischt */
+            const ULONG *src = doc->bcache + y0 * doc->w + x0;
+            state = doc->bstate[idx];
+            if (state != TF_EMPTY)
+                for (y = 0; y < vh; y++)
+                    memcpy(dst + y * doc->w, src + y * doc->w, vw * 4);
+            comp_range(dst, doc->w, doc->bcache_upto, top, 0, idx, vw, vh, &state);
+        } else
+            comp_range(dst, doc->w, 0, top, 0, idx, vw, vh, &state);
+        if (top < doc->nlayers - 1 && doc->astate[idx] != TF_EMPTY) {
+            /* Ebenen darueber aus dem Zwischenspeicher (nur Normal: einfach darueberlegen) */
+            const ULONG *src = doc->acache + y0 * doc->w + x0;
+            for (y = 0; y < vh; y++) {
+                if (state == TF_EMPTY)
+                    memcpy(dst + y * doc->w, src + y * doc->w, vw * 4);
+                else
+                    span_pm_over(dst + y * doc->w, src + y * doc->w, vw);
+            }
+            if (doc->astate[idx] == TF_OPAQUE)
+                state = TF_OPAQUE;
+            else if (state == TF_EMPTY)
+                state = TF_MIX;
+        }
+    }
 
     if (state == TF_EMPTY) {
         for (y = 0; y < vh; y++)
