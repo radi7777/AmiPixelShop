@@ -2363,6 +2363,42 @@ void doc_delete_picked(void)
     undo_commit(u);
 }
 
+/* Layer > Delete > Hidden Layers: alle ausgeblendeten Ebenen (Gruppen samt Inhalt).
+ * FALSE, wenn es keine gibt oder sonst keine Ebene uebrig bliebe. */
+BOOL doc_delete_hidden(void)
+{
+    LONG i, n = 0;
+    Layer *act;
+    UndoRec *u;
+    for (i = doc->nlayers - 1; i >= 0; ) {
+        LONG size = layer_block(i);
+        if (!doc->layers[i]->visible) {
+            n += size;
+            i -= size;
+        } else
+            i--;
+    }
+    if (!n || n >= doc->nlayers)
+        return FALSE;
+    act = doc->layers[doc->active];
+    u = undo_begin_struct("Delete Hidden Layers");
+    for (i = doc->nlayers - 1; i >= 0; ) {
+        LONG size = layer_block(i), j;
+        if (!doc->layers[i]->visible) {
+            for (j = 0; j < size; j++)
+                remove_layer(i - size + 1);
+            i -= size;
+        } else
+            i--;
+    }
+    for (i = 0; i < doc->nlayers && doc->layers[i] != act; i++)
+        ;
+    doc->active = i < doc->nlayers ? i : doc->nlayers - 1;     /* sonst die oberste */
+    doc_pick_clear();
+    undo_commit(u);
+    return TRUE;
+}
+
 /* ausgewaehlte Ebenen in eine neue Gruppe an der Stelle der obersten */
 void doc_group_picked(const char *name)
 {

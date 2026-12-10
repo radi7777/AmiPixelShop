@@ -44,34 +44,36 @@ typedef struct APMenuItem { const char *label, *key; LONG cmd; const struct APMe
 #define END { NULL, NULL, -1, NULL }
 #define SUB(l, s) { l, "", CMD_NONE, s }
 
+static const MenuItem m_export[] = { { "IFF ILBM...", "", CMD_EXPORT_IFF }, END };
 static const MenuItem m_file[] = {
     { "New...", "Ctrl+N", CMD_NEW }, { "New from Clipboard", "", CMD_NEW_FROM_CLIP },
     { "Open...", "Ctrl+O", CMD_OPEN }, SEP,
     { "Close", "Ctrl+W", CMD_CLOSE }, { "Close All", "Alt+Ctrl+W", CMD_CLOSE_ALL }, SEP,
     { "Save", "Ctrl+S", CMD_SAVE }, { "Save As...", "Shift+Ctrl+S", CMD_SAVEAS },
-    { "Export as IFF ILBM...", "", CMD_EXPORT_IFF },
-    { "Revert", "F12", CMD_REVERT }, SEP,
+    { "Revert", "F12", CMD_REVERT }, SEP, SUB("Export", m_export), SEP,
     { "Quit", "Ctrl+Q", CMD_QUIT }, END };
 static const MenuItem m_fill[] = {
     { "Foreground Color", "Alt+Backspace", CMD_FILL_FG },
     { "Background Color", "Ctrl+Backspace", CMD_FILL_BG }, END };
 static const MenuItem m_transform[] = {
     { "Distort", "", CMD_TF_DISTORT }, { "Perspective", "", CMD_TF_PERSP }, { "Warp", "", CMD_TF_WARP }, SEP,
-    { "Flip Horizontal", "", CMD_FLIP_H }, { "Flip Vertical", "", CMD_FLIP_V }, SEP,
     { "Rotate 180°", "", CMD_ROT180 }, { "Rotate 90° Clockwise", "", CMD_ROT90CW },
-    { "Rotate 90° Counter Clockwise", "", CMD_ROT90CCW }, END };
+    { "Rotate 90° Counter Clockwise", "", CMD_ROT90CCW }, SEP,
+    { "Flip Horizontal", "", CMD_FLIP_H }, { "Flip Vertical", "", CMD_FLIP_V }, END };
+static const MenuItem m_pspecial[] = {
+    { "Paste in Place", "", CMD_PASTE_IN_PLACE }, { "Paste Into", "", CMD_PASTE_INTO }, END };
 static const MenuItem m_edit[] = {
     { "Undo", "Ctrl+Z", CMD_UNDO }, { "Redo", "Shift+Ctrl+Z", CMD_REDO },
-    { "Toggle Last State", "Alt+Ctrl+Z", CMD_TOGGLE_LAST }, SEP, { "Fade...", "", CMD_FADE }, SEP,
+    { "Toggle Last State", "Alt+Ctrl+Z", CMD_TOGGLE_LAST }, { "Fade...", "", CMD_FADE }, SEP,
     { "Cut", "Ctrl+X", CMD_CUT }, { "Copy", "Ctrl+C", CMD_COPY },
     { "Copy Merged", "Shift+Ctrl+C", CMD_COPY_MERGED },
-    { "Paste", "Ctrl+V", CMD_PASTE }, { "Paste in Place", "", CMD_PASTE_IN_PLACE },
-    { "Paste Into", "", CMD_PASTE_INTO }, { "Clear", "Del", CMD_ERASE }, SEP,
+    { "Paste", "Ctrl+V", CMD_PASTE }, SUB("Paste Special", m_pspecial),
+    { "Clear", "Del", CMD_ERASE }, SEP,
     { "Fill...", "Shift+F5", CMD_EDIT_FILL }, { "Stroke...", "", CMD_EDIT_STROKE }, SUB("Quick Fill", m_fill), SEP,
-    { "Define Pattern", "", CMD_DEFINE_PATTERN }, SEP,
     { "Generative Fill...", "", CMD_GEN_FILL }, { "Generative Remove", "", CMD_GEN_REMOVE },
     { "AI Settings...", "", CMD_AI_SETTINGS }, { "AI API Key...", "", CMD_AI_KEY }, SEP,
     { "Free Transform", "Ctrl+T", CMD_FREE_TF }, SUB("Transform", m_transform), SEP,
+    { "Define Pattern", "", CMD_DEFINE_PATTERN }, SEP,
     { "Toolbar...", "", CMD_TOOLBAR }, { "Screen Mode...", "", CMD_SCREENMODE },
     { "Window on Workbench", "", CMD_WINMODE }, END };
 static const MenuItem m_adjust[] = {
@@ -126,19 +128,21 @@ static const MenuItem m_nadj[] = {
 static const MenuItem m_arrange[] = {
     { "Bring to Front", "Shift+Ctrl+]", CMD_LAYER_TOP }, { "Bring Forward", "Ctrl+]", CMD_LAYER_UP },
     { "Send Backward", "Ctrl+[", CMD_LAYER_DOWN }, { "Send to Back", "Shift+Ctrl+[", CMD_LAYER_BOTTOM }, END };
+static const MenuItem m_ldel[] = {
+    { "Layer", "", CMD_LAYER_DEL }, { "Hidden Layers", "", CMD_LAYER_DEL_HIDDEN }, END };
+static const MenuItem m_lraster[] = { { "Type", "", CMD_RASTERIZE }, END };
 static const MenuItem m_layer[] = {
     SUB("New", m_lnew), { "Duplicate Layer", "", CMD_LAYER_DUP },
-    { "Delete Layer", "", CMD_LAYER_DEL }, SEP,
+    SUB("Delete", m_ldel), SEP,
     { "Rename Layer...", "", CMD_LAYER_RENAME }, SUB("Layer Style", m_lstyle), SEP,
     SUB("New Adjustment Layer", m_nadj), { "Layer Content Options...", "", CMD_ADJ_EDIT }, SEP,
     SUB("Layer Mask", m_lmask), { "Remove Background", "", CMD_REMOVE_BG },
-    { "Rasterize Type", "", CMD_RASTERIZE }, SEP,
+    SUB("Rasterize", m_lraster), SEP,
     { "Create/Release Clipping Mask", "Alt+Ctrl+G", CMD_CLIP_TOGGLE }, SEP,
     { "Group Layers", "Ctrl+G", CMD_GROUP }, { "Ungroup Layers", "Shift+Ctrl+G", CMD_UNGROUP }, SEP,
     SUB("Arrange", m_arrange), SEP,
-    { "Merge Down", "Ctrl+E", CMD_MERGE_DOWN }, { "Merge Group", "", CMD_MERGE_GROUP },
-    { "Merge Visible", "Shift+Ctrl+E", CMD_MERGE_VISIBLE },
-    { "Flatten Image", "", CMD_FLATTEN }, END };
+    { "Merge Visible", "Shift+Ctrl+E", CMD_MERGE_VISIBLE }, { "Flatten Image", "", CMD_FLATTEN }, SEP,
+    { "Merge Down", "Ctrl+E", CMD_MERGE_DOWN }, { "Merge Group", "", CMD_MERGE_GROUP }, END };
 static const MenuItem m_modify[] = {
     { "Feather...", "Shift+F6", CMD_FEATHER },
     { "Expand...", "", CMD_GROW }, { "Contract...", "", CMD_SHRINK },
@@ -2982,9 +2986,14 @@ static LONG find_in(const MenuItem *m, const char *path, BOOL anywhere, BOOL *en
     return CMD_NONE;
 }
 
+/* fruehere Namen und Pfade (0.8), damit alte ARexx-Skripte weiterlaufen */
+static const MenuItem m_alias[] = {
+    { "Export as IFF ILBM...", "", CMD_EXPORT_IFF }, { "Delete Layer", "", CMD_LAYER_DEL },
+    { "Rasterize Type", "", CMD_RASTERIZE }, END };
+
 LONG ui_find_menu(const char *path, BOOL *enabled)
 {
-    const char *sl = strchr(path, '/');
+    const char *sl = strchr(path, '/'), *last = strrchr(path, '/');
     LONG i, c;
     *enabled = FALSE;
     for (i = 0; i < NMENUS; i++) {
@@ -2994,6 +3003,15 @@ LONG ui_find_menu(const char *path, BOOL *enabled)
         } else if ((c = find_in(menus[i], path, TRUE, enabled)) > CMD_NONE)
             return c;
     }
+    /* in ein Untermenue verschobener Eintrag: letzten Namen im selben Menue suchen */
+    if (last) {
+        for (i = 0; i < NMENUS; i++)
+            if (label_eq(menu_items[i], path, sl - path) &&
+                (c = find_in(menus[i], last + 1, TRUE, enabled)) > CMD_NONE)
+                return c;
+    }
+    if ((c = find_in(m_alias, last ? last + 1 : path, FALSE, enabled)) > CMD_NONE)
+        return c;
     return CMD_NONE;
 }
 

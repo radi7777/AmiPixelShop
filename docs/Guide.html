@@ -121,6 +121,9 @@ an internet connection and an <a href="#ai">OpenRouter API key</a>. Everything e
 optionally with pictures: <tt>AmiPixelShop Work:Pictures/photo.jpg</tt>
 <li>On the first start a <b>screen mode requester</b> appears. Choose an RTG mode with 24 or 32 bit.
 AmiPixelShop opens its own screen for maximum speed. Change it later with <b>Edit &gt; Screen Mode...</b>
+<li><b>Edit &gt; Window on Workbench</b> runs AmiPixelShop in a resizable window on the Workbench instead
+(needs a Workbench on a graphics card with more than 256 colors). Position and size are remembered;
+<b>Screen Mode...</b> or the same item again goes back to a screen of its own.
 <li>For the <b>Type tool</b> you need TrueType fonts (<tt>.ttf</tt> / <tt>.otf</tt>) in
 <tt>FONTS:truetype/</tt>, <tt>FONTS:_ttf/</tt> or in a <tt>Fonts</tt> drawer next to the program.
 <li>For the <b>AI features</b>: install AmiSSL v5 (Aminet: <tt>util/libs/AmiSSL-v5-OS3</tt>) and enter your
@@ -277,7 +280,7 @@ to get the selection back.
 <p>What you can do with a selection:</p>
 <ul>
 <li><b>Edit &gt; Fill...</b> (a color or the pattern from <b>Edit &gt; Define Pattern</b>) and <b>Edit &gt; Stroke...</b> (inside, center or outside).
-<li><b>Edit &gt; Paste in Place</b> pastes at the original position, <b>Paste Into</b> pastes into the selection as a layer with a mask.
+<li><b>Edit &gt; Paste Special &gt; Paste in Place</b> pastes at the original position, <b>Paste Into</b> pastes into the selection as a layer with a mask.
 <li>Ctrl+J copies it to a new layer, Shift+Ctrl+J cuts it.
 <li>Filters and adjustments only work inside it.
 <li><b>Generative Fill</b> and <b>Remove</b> from the <a href="#aibar">task bar</a>.
@@ -350,7 +353,7 @@ Color Overlay and Gradient Overlay (the gradient runs across the whole canvas).
 <li>Click an existing text with the Type tool to edit it again.
 <li>Options bar and <b>Type</b> menu: font, size, alignment, anti-aliasing (Smooth, Sharp, None),
 <b>Character...</b> (tracking and leading), <b>Paste Lorem Ipsum</b>.
-<li><b>Layer &gt; Rasterize Type</b> turns text into pixels.
+<li><b>Layer &gt; Rasterize &gt; Type</b> turns text into pixels.
 </ul>
 
 <hr>
@@ -654,7 +657,7 @@ or <i>Ordered</i> (regular 8&times;8 pattern, good for animations). <b>Amount</b
 </table>
 
 <h3>IFF export</h3>
-<p><b>File &gt; Export as IFF ILBM...</b> writes a standard IFF picture (also <b>Save As</b> with the ending <tt>.iff</tt>):
+<p><b>File &gt; Export &gt; IFF ILBM...</b> writes a standard IFF picture (also <b>Save As</b> with the ending <tt>.iff</tt>):
 with the palette of the last <i>Reduce Colors</i>, or reduced automatically to the color mode of the document.
 The screen mode (Lowres/Hires, Interlace, EHB, HAM) is stored in the file, so viewers and paint programs show it correctly.
 The palette and settings are also saved in <tt>.aps</tt> files.</p>

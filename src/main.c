@@ -2481,6 +2481,12 @@ void do_command(LONG c)
             doc_delete_layer();
         after_edit();
         break;
+    case CMD_LAYER_DEL_HIDDEN:
+        finish_interaction();
+        if (!doc_delete_hidden())
+            status_message("No hidden layers to delete");
+        after_edit();
+        break;
     case CMD_LAYER_DUP:
         doc_duplicate_layer();
         after_edit();

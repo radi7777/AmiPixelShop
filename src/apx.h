@@ -585,6 +585,7 @@ BOOL doc_picked_one(void);
 LONG doc_layer_at(LONG x, LONG y, BOOL group);
 extern LONG move_autosel, move_autogroup;
 void doc_delete_picked(void);
+BOOL doc_delete_hidden(void);
 void doc_group_picked(const char *name);
 void doc_merge_picked(void);
 void doc_clip_toggle(void);               /* Anzahl Ebenen im Block (Gruppe samt Kindern) */
@@ -844,7 +845,7 @@ enum {
     CMD_FLT_BLUR, CMD_FLT_BLURMORE, CMD_FLT_RADIAL, CMD_FLT_CRYSTAL,
     CMD_QUICKMASK, CMD_TF_SELECTION,
     CMD_DEFINE_PATTERN, CMD_RULER_STRAIGHTEN,
-    CMD_WINMODE,
+    CMD_WINMODE, CMD_LAYER_DEL_HIDDEN,
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
