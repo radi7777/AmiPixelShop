@@ -221,6 +221,7 @@ static const MenuItem m_window[] = {
     { "Next Document", "Ctrl+Tab", CMD_NEXT_DOC }, SEP,
     { "Contextual Task Bar", "", CMD_TASKBAR }, END };
 static const MenuItem m_help[] = {
+    { "User Guide", "Help", CMD_USER_GUIDE }, SEP,
     { "Check for Updates...", "", CMD_UPD_CHECK }, { "Check for Updates at Start", "", CMD_UPD_AUTO }, SEP,
     { "About AmiPixelShop...", "", CMD_ABOUT }, END };
 static const MenuItem m_taa[] = {

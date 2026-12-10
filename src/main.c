@@ -6,6 +6,7 @@
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <dos/dos.h>
+#include <dos/dostags.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <graphics/modeid.h>
@@ -23,6 +24,8 @@
 #include <proto/asl.h>
 #include <libraries/asl.h>
 #include <proto/Picasso96.h>
+#include <proto/locale.h>
+#include <libraries/locale.h>
 #include <cybergraphx/cybergraphics.h>
 #include <proto/cybergraphics.h>
 #include <string.h>
@@ -1114,6 +1117,9 @@ static BOOL handle_key(UWORD code, UWORD qual)
         return FALSE;
 
     switch (code) {
+    case 0x5F:                  /* Help */
+        do_command(CMD_USER_GUIDE);
+        return FALSE;
     case 0x54:                  /* F5 */
         if (shift)
             do_command(CMD_EDIT_FILL);
@@ -1627,6 +1633,61 @@ static void after_edit(void)
     doc_masks_compact();
     ui_draw_panels();
     ui_draw_tab();
+}
+
+
+/* Deutsche Oberflaeche der Workbench (Locale-Prefs)? */
+static BOOL locale_german(void)
+{
+    struct Library *LocaleBase = OpenLibrary("locale.library", 38);
+    BOOL de = FALSE;
+    if (LocaleBase) {
+        struct Locale *loc = OpenLocale(NULL);
+        if (loc) {
+            const char *n = (const char *)loc->loc_PrefLanguages[0];
+            if (!n)
+                n = (const char *)loc->loc_LanguageName;
+            de = n && !strnicmp(n, "deutsch", 7);
+            CloseLocale(loc);
+        }
+        CloseLibrary(LocaleBase);
+    }
+    return de;
+}
+
+/* Hilfe > User Guide: AmiPixelShop(_DE).guide aus dem Programmverzeichnis in MultiView,
+ * ohne auf das Schliessen zu warten. Aktuelles Verzeichnis = Programmverzeichnis,
+ * damit die Bildverweise (Guide/...) gefunden werden. */
+static void open_user_guide(void)
+{
+    static const char *names[2] = { "AmiPixelShop_DE.guide", "AmiPixelShop.guide" };
+    char path[300], cmd[400];
+    BPTR l = 0, in, out, old;
+    LONG i;
+    if (!GetProgramDir()) {
+        request("The user guide cannot be found:\nthe program drawer is not known.", "OK");
+        return;
+    }
+    old = CurrentDir(GetProgramDir());
+    for (i = locale_german() ? 0 : 1; i < 2 && !l; i++)
+        if ((l = Lock(names[i], ACCESS_READ)))
+            break;
+    if (!l || !NameFromLock(l, path, sizeof(path))) {
+        if (l) UnLock(l);
+        CurrentDir(old);
+        request("The user guide AmiPixelShop.guide was not found\nin the program drawer.", "OK");
+        return;
+    }
+    UnLock(l);
+    sprintf(cmd, "SYS:Utilities/MultiView \"%s\"", path);
+    in = Open("NIL:", MODE_OLDFILE);
+    out = Open("NIL:", MODE_NEWFILE);
+    if (!in || !out || SystemTags(cmd, SYS_Input, in, SYS_Output, out, SYS_Asynch, TRUE, TAG_DONE) == -1) {
+        if (in) Close(in);
+        if (out) Close(out);
+        request("MultiView could not be started.", "OK");
+    }
+    CurrentDir(old);
 }
 
 void do_command(LONG c)
@@ -2839,6 +2900,9 @@ void do_command(LONG c)
             break;
         filter_command(c);
         after_edit();
+        break;
+    case CMD_USER_GUIDE:
+        open_user_guide();
         break;
     case CMD_ABOUT:
         request("AmiPixelShop " APS_VERSION " - Early Beta\nImage editor for AmigaOS 3.2 (RTG)\n"

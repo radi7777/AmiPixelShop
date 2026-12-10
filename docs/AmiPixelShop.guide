@@ -1,0 +1,1169 @@
+@database AmiPixelShop.guide
+@$VER: AmiPixelShop.guide 0.9 (10.12.2026)
+@index Main
+@author radi777
+@(c) MIT licence
+
+@node Main "AmiPixelShop User Guide"
+
+                           @{b}AmiPixelShop 0.9@{ub}
+           A layer-based image editor for AmigaOS 3.2 - Early Beta
+                               User Guide
+
+  @{"Picture: AmiPixelShop at 1920x1080" link "GuideImages/overview.iff/main"}
+
+@{b}Part I - Getting started @{ub}
+
+  1. @{"About AmiPixelShop" link "about"}
+  2. @{"Requirements" link "req"}
+  3. @{"Installation and first start" link "install"}
+  4. @{"The workspace" link "ui"}
+  5. @{"Documents: new, open, save" link "docs"}
+
+@{b}Part II - Editing @{ub}
+
+  6. @{"Tools" link "tools"}
+  7. @{"Selections" link "select"}
+  8. @{"Layers, groups and masks" link "layers"}
+     @{"Smart Objects" link "smart"}
+  9. @{"Properties panel" link "props"}
+  10. @{"Type" link "type"}
+  11. @{"Pen tool and paths" link "pen"}
+  12. @{"Transform and Liquify" link "transform"}
+  13. @{"Adjustments and filters" link "adjust"}
+
+@{b}Part III - AI features @{ub}
+
+  14. @{"Overview and setup" link "ai"}
+  15. @{"The contextual task bar" link "aibar"}
+  16. @{"Generative Fill" link "aifill"}
+  17. @{"Remove objects" link "airemove"}
+  18. @{"Extend the image (outpainting)" link "aiextend"}
+  19. @{"Select Subject and Remove Background" link "aisubject"}
+  20. @{"Generative layers and variants" link "aigen"}
+  21. @{"AI settings, costs and tips" link "aisettings"}
+
+@{b}Part IV - Amiga @{ub}
+
+  22. @{"Amiga colors and IFF" link "amiga"}
+  23. @{"ARexx" link "arexx"}
+
+@{b}Part V - Reference @{ub}
+
+  24. @{"File formats" link "files"}
+  25. @{"Keyboard shortcuts" link "keys"}
+  26. @{"Settings files" link "prefs"}
+  27. @{"Known limitations" link "limits"}
+  28. @{"Reporting bugs" link "bugs"}
+  29. @{"License and credits" link "credits"}
+
+Pictures: AmigaGuide cannot show pictures inside the text. Click a
+"Picture: ..." button to open it in its own window.
+
+@endnode
+
+@node about "1. About AmiPixelShop"
+@{b}1. About AmiPixelShop@{ub}
+
+AmiPixelShop is a modern, layer-based image editor written natively for the
+Amiga. It is @{b}not @{ub}a port and nothing was reverse-engineered: every function
+was rebuilt from scratch in C and 68k assembler, modelled on the workflow of
+today's professional image editors.
+
+Highlights:
+
+  - Layers, groups, layer masks, clipping masks, adjustment layers and layer
+    styles
+  - Selection tools including Quick Selection and Color Range, Pen tool with
+    paths
+  - Editable type with TrueType fonts
+  - Retouching: Clone and Pattern Stamp, Spot Healing, Healing Brush, Patch,
+    Red Eye, Dodge/Burn/Sponge, Liquify
+  - Ruler with Straighten, Color Sampler, Quick Mask, Transform Selection
+  - ARexx port for scripts
+  - @{b}AI features@{ub}: Generative Fill, Remove, Extend, Select Subject, Remove
+    Background
+  - Amiga colors: optimal palettes for OCS/ECS/AGA, EHB and HAM, IFF ILBM
+    import and export
+  - Opens PSD files with layers
+
+This is an @{b}early beta@{ub}. Expect bugs - and please report them (see
+@{"Reporting bugs" link "bugs"}).
+
+@endnode
+
+@node req "2. Requirements"
+@{b}2. Requirements@{ub}
+
+@{b}CPU@{ub}
+    @{b}PiStorm @{ub}(Emu68, JIT-emulated 68040 with FPU) - recommended and tested. A
+    real 68060 with FPU might work, but will be slow at high resolutions
+    (untested).
+
+@{b}Graphics@{ub}
+    RTG (Picasso96 / P96) with a 24 or 32 bit screen mode, 1024×600 up to
+    2560×1600. Without Picasso96 it uses cybergraphics.library (CyberGraphX,
+    MorphOS) - untested there, feedback welcome.
+
+@{b}OS@{ub}
+    AmigaOS 3.2 (tested with 3.2.3).
+
+@{b}Memory@{ub}
+    At least 128 MB Fast RAM, more for large images. A layer of 1920×1080
+    needs about 8 MB.
+
+@{b}For the AI features@{ub}
+    A TCP/IP stack (Roadshow), @{b}AmiSSL v5@{ub}, an internet connection and an
+    @{"OpenRouter API key" link "ai"}. Everything else works without them.
+
+@{b}Tested on@{ub}
+    Amiga 500 + PiStorm (Raspberry Pi, Emu68), AmigaOS 3.2.3, P96, Roadshow,
+    AmiSSL 5.27.
+
+@endnode
+
+@node install "3. Installation and first start"
+@{b}3. Installation and first start@{ub}
+
+  1. Unpack the archive anywhere, e.g. Work:. You get a drawer AmiPixelShop.
+  2. Start AmiPixelShop from Workbench (also with Shift-click on picture
+     icons) or from the Shell, optionally with pictures: AmiPixelShop
+     Work:Pictures/photo.jpg
+  3. On the first start a @{b}screen mode requester @{ub}appears. Choose an RTG mode
+     with 24 or 32 bit. AmiPixelShop opens its own screen for maximum speed.
+     Change it later with @{b}Edit > Screen Mode... @{ub}
+  4. @{b}Edit > Window on Workbench @{ub}runs AmiPixelShop in a resizable window on
+     the Workbench instead (needs a Workbench on a graphics card with more
+     than 256 colors). Position and size are remembered; @{b}Screen Mode... @{ub}or
+     the same item again goes back to a screen of its own.
+  5. For the @{b}Type tool @{ub}you need TrueType fonts (.ttf / .otf) in
+     FONTS:truetype/, FONTS:_ttf/ or in a Fonts drawer next to the program.
+  6. For the @{b}AI features@{ub}: install AmiSSL v5 (Aminet:
+     util/libs/AmiSSL-v5-OS3) and enter your key with @{b}Edit > AI API Key... @{ub}-
+     see @{"chapter 14" link "ai"}.
+
+@{b}Updates. @{ub}When the Amiga is online (Roadshow and AmiSSL v5), AmiPixelShop
+checks GitHub for a newer version at start. If there is one, it asks:
+@{i}Install @{ui}downloads it, replaces the program, this Guide and its pictures, and
+restarts AmiPixelShop (your icon stays as it is; the previous program is
+kept as AmiPixelShop.old). @{i}Later @{ui}asks again next time, @{i}Skip This Version
+@{ui}stays quiet until an even newer one comes out. Check by hand with @{b}Help >
+Check for Updates...@{ub}; turn the check at start off with @{b}Help > Check for
+Updates at Start@{ub}. Without a network nothing happens.
+
+@endnode
+
+@node ui "4. The workspace"
+@{b}4. The workspace@{ub}
+
+@{b}Menu bar@{ub}
+    All commands as normal Amiga menus in the screen title bar (or the
+    Workbench title bar in window mode): hold the right mouse button.
+    Entries that cannot be used right now are greyed out, shortcuts are
+    shown on the right. A right-click on the toolbar still opens the tool
+    group.
+
+  @{"Picture: Toolbar" link "GuideImages/toolbar.iff/main"}
+
+@{b}Options bar@{ub}
+    Settings of the current tool, at the top.
+
+  @{"Picture: Options bar of the Type tool" link "GuideImages/typebar.iff/main"}
+
+@{b}Toolbar@{ub}
+    All tools (left). A small triangle means more tools in the same slot:
+    hold the mouse button or right-click to choose. @{b}Edit > Toolbar...
+    @{ub}chooses which tools are shown. Below the tools: foreground and
+    background color - click to open the Color Picker, X swaps, D resets.
+
+@{b}Document tabs@{ub}
+    Several images can be open at once. Ctrl+Tab switches.
+
+@{b}Panels@{ub}
+    Right side: Color/Swatches, @{"Properties" link "props"} and Layers/History/Paths.
+
+@{b}Task bar@{ub}
+    Floating bar below the image with the @{"AI functions" link "aibar"}. Hide it with
+    @{b}Window > Contextual Task Bar@{ub}.
+
+@{b}Status bar@{ub}
+    Zoom (click to type a value), document size, redraw time and messages.
+
+@{b}Rulers@{ub}
+    @{b}View > Rulers @{ub}(Ctrl+R) shows pixel rulers above and left of the image.
+
+@{b}Navigation@{ub}: hold Space and drag to scroll; mouse wheel or Ctrl++ / Ctrl+- to
+zoom; Ctrl+0 fits the image, Ctrl+1 shows 100%.
+
+@{b}Guides@{ub}: drag from the top ruler for a horizontal guide, from the left ruler
+for a vertical one. @{b}View > New Guide... @{ub}places one at an exact position. To
+move a guide, drag it with the Move tool (or hold Ctrl with most other
+tools); drag it out of the image area (e.g. back onto the ruler) to delete
+it. Rectangle and Ellipse Marquee, Shapes and Crop snap to guides and to the
+image edges (@{b}View > Snap@{ub}). The Move tool snaps the edges and the center of
+the moved layer (or selection) to guides, the image edges and the image
+center. A guide you drag snaps to the image edges and center and to the
+edges and center of every visible layer. @{b}View > Show Guides @{ub}(Ctrl+;) hides
+them, @{b}Lock Guides @{ub}stops them from moving, @{b}Clear Guides @{ub}removes all. Guides
+are saved in .aps files and follow Image Size, Canvas Size, Crop and
+90°/180° rotations; they are not part of Undo.
+
+@endnode
+
+@node docs "5. Documents: new, open, save"
+@{b}5. Documents: new, open, save@{ub}
+
+@{b}File > New... @{ub}(Ctrl+N) opens the New Document dialog. Pick a preset from the
+tabs @{i}Recent@{ui}, @{i}Photo@{ui}, @{i}Print@{ui}, @{i}Web@{ui}, @{i}Mobile@{ui}, @{i}Film & Video@{ui}, @{b}Amiga @{ub}or @{i}Saved@{ui}, or
+type your own size on the right. @{b}Save Preset... @{ub}keeps your own sizes in the
+@{i}Saved @{ui}tab.
+
+  @{"Picture: New Document dialog with the Amiga presets" link "GuideImages/newdoc.iff/main"}
+
+The @{b}Amiga @{ub}tab has the classic screen formats: PAL and NTSC Lowres, Hires,
+Interlace and Overscan, Super-Hires, Productivity, AGA, EHB, HAM6 and HAM8,
+a Workbench icon and an RTG size. The @{b}Color Mode @{ub}of such a document is
+remembered for @{"Reduce Colors and the IFF export" link "amiga"}. You always paint in full
+color - the colors are reduced at the end.
+
+  - @{b}Open @{ub}(Ctrl+O): AmiPixelShop, PSD, PNG, JPEG, IFF and everything your
+    datatypes can read - see @{"File formats" link "files"}.
+  - @{b}File > Open Recent @{ub}lists the last 10 pictures you opened or saved. @{b}Clear
+    Recent File List @{ub}empties it.
+  - @{b}Save @{ub}(Ctrl+S) keeps everything (layers, masks, text, paths, AI prompts)
+    in the native .aps format. @{b}Save As @{ub}with the ending .png, .jpg or .iff
+    writes a flattened picture. @{b}Save a Copy... @{ub}(Alt+Ctrl+S) writes a copy;
+    the open picture keeps its name and stays unsaved.
+  - @{b}Close Others @{ub}(Alt+Ctrl+P) closes every picture except the active one.
+  - @{b}File > New from Clipboard @{ub}and Copy/Paste work with the Amiga clipboard.
+  - @{b}File > Revert @{ub}(F12) goes back to the saved version.
+
+@endnode
+
+@node tools "6. Tools"
+@{b}6. Tools@{ub}
+
+The letter is the keyboard shortcut. Shift + letter cycles through the tools
+of the same slot.
+
+@{b}Move and select@{ub}
+
+@{b}Move @{ub}(V)
+    Moves the layer, group, several selected layers or only the selected
+    pixels. Arrow keys: 1 px, Shift: 10 px. @{b}Auto-Select @{ub}picks the layer
+    under the mouse (Ctrl+click toggles).
+
+@{b}Rectangular / Elliptical Marquee @{ub}(M)
+    Rectangle or ellipse selection. Shift: add, Alt: subtract, Shift+Alt:
+    intersect. Press Shift @{i}while @{ui}dragging for a square or circle.
+
+@{b}Single Row / Single Column Marquee@{ub}
+    A click selects one pixel row or column across the whole image.
+
+@{b}Lasso / Polygonal Lasso @{ub}(L)
+    Freehand selection, or straight segments (Return, double-click or a
+    click on the start point closes).
+
+@{b}Magnetic Lasso @{ub}(L)
+    Click once at an edge, then move the mouse roughly along it - the line
+    snaps to the edge and sets anchor points by itself. Click to set an
+    anchor where the edge is weak, Backspace removes the last one; Return,
+    double-click or a click on the start point closes. @{i}Width@{ui}: how far from
+    the mouse an edge is searched, @{i}Contrast@{ui}: weaker edges are ignored,
+    @{i}Frequency@{ui}: how often anchors are set.
+
+@{b}Quick Selection / Magic Wand / Selection Brush @{ub}(W)
+    Paint over an object and the selection snaps to its edges - or select by
+    color with a tolerance - or paint the selection directly with a brush
+    (Alt paints it away).
+
+@{b}Crop @{ub}(C)
+    Drag the frame or its handles, Return applies. The frame can also extend
+    the canvas.
+
+@{b}Eyedropper @{ub}(I)
+    Picks a color from the image (also Alt+click with the brush).
+
+@{b}Color Sampler @{ub}(I)
+    Click places up to 4 numbered points; the options bar shows their R, G,
+    B values and keeps them up to date while you edit. Drag a point to move
+    it, Alt+click deletes it, @{i}Clear All @{ui}removes all.
+
+@{b}Ruler @{ub}(I)
+    Drag a line to measure: the options bar shows start point (X, Y), width,
+    height, angle and length. Drag an end to move it, Shift snaps to 45°.
+    @{b}Straighten @{ub}rotates the image so the line becomes level (or upright) and
+    crops away the empty corners - draw the line along a horizon or a wall.
+    @{i}Clear @{ui}removes the line.
+
+@{b}Paint and retouch@{ub}
+
+@{b}Brush @{ub}(B)
+    Paints with the foreground color. Size, hardness, opacity, flow. , and .
+    change the size. Shift+click draws a straight line. Modes in the options
+    bar: @{b}Brush@{ub}, @{b}Pencil @{ub}(hard, unsmoothed edge) and @{b}Color Replace@{ub}.
+
+@{b}Color Replace@{ub}
+    Recolors only pixels similar to a sample, keeping their brightness: the
+    foreground color is applied as @{i}Hue@{ui}, @{i}Saturation@{ui}, @{i}Color @{ui}or @{i}Luminosity@{ui}.
+    @{i}Sampling@{ui}: @{i}Continuous @{ui}(the color under the brush center), @{i}Once @{ui}(the color
+    where you started) or @{i}Swatch @{ui}(the background color). @{i}Contiguous @{ui}only
+    reaches pixels connected to the brush center. @{i}Tolerance@{ui}: how similar a
+    color must be.
+
+@{b}Clone Stamp @{ub}(S)
+    @{b}Clone@{ub}: Alt+click sets the source, then paint to copy. @{b}Pattern@{ub}: paints
+    the pattern from @{b}Edit > Define Pattern @{ub}(the visible image inside the
+    selection, at most 1024×1024). @{i}Aligned @{ui}keeps the pattern continuous
+    across strokes; off, each stroke starts the pattern anew.
+
+@{b}History Brush @{ub}(Y)
+    Paints back an earlier state; choose the source in the History panel
+    (left column).
+
+@{b}Healing @{ub}(J)
+    Four modes in the options bar: @{b}Spot@{ub}: paint over a spot - it is replaced
+    with texture from the surroundings. With @{b}Generative AI @{ub}checked it
+    removes whole objects - see @{"Remove objects" link "airemove"}. @{b}Healing@{ub}: Alt+click sets a
+    source like the Clone Stamp; the copied texture is matched to the colors
+    around the target. @{b}Patch@{ub}: select the damaged area first, then drag the
+    selection onto a clean area - the selection is repaired from there. @{b}Red
+    Eye@{ub}: click into a red pupil. @{i}Pupil Size @{ui}sets how far the red is
+    followed, @{i}Darken Amount @{ui}how dark the pupil becomes.
+
+@{b}Eraser @{ub}(E)
+    Erases to transparency (in a mask: paints with the background color).
+    Modes: @{b}Brush@{ub}, @{b}Pencil@{ub}, @{b}Magic @{ub}(a click erases all similar colors, like the
+    Magic Wand) and @{b}Background@{ub}.
+
+@{b}Background Eraser@{ub}
+    Erases only colors similar to the sample and keeps the rest - paint
+    along the edge of an object with the brush center on the background.
+    @{i}Sampling@{ui}, @{i}Contiguous @{ui}and @{i}Tolerance @{ui}work as for Color Replace; @{i}Protect
+    Foreground Color @{ui}never erases the foreground color.
+
+@{b}Gradient / Paint Bucket @{ub}(G)
+    Drag a gradient direction - or fill areas of similar color.
+
+@{b}Blur / Sharpen / Smudge @{ub}(R)
+    Retouching with a brush.
+
+@{b}Dodge / Burn / Sponge @{ub}(O)
+    Lightens or darkens with a brush - or the Sponge saturates or
+    desaturates.
+
+@{b}Vector and type@{ub}
+
+@{b}Pen @{ub}(P)
+    Draws paths with corner and curve points. See @{"Pen tool" link "pen"}.
+
+@{b}Horizontal Type / Type Mask @{ub}(T)
+    Editable text. See @{"Type" link "type"}. The Type Mask tool turns the text into a
+    selection.
+
+@{b}Shape @{ub}(U)
+    Rectangle, rounded rectangle, ellipse, polygon or line with fill and
+    stroke - each shape on its own layer.
+
+@{b}Navigate@{ub}
+
+@{b}Hand @{ub}(H)
+    Scrolls the view (or hold Space).
+
+@{b}Zoom @{ub}(Z)
+    Click zooms in, Alt+click zooms out.
+
+@endnode
+
+@node select "7. Selections"
+@{b}7. Selections@{ub}
+
+  - @{b}Tools@{ub}: Marquee (also single row/column), Lasso, Quick Selection, Magic
+    Wand, Selection Brush and Type Mask (see @{"Tools" link "tools"}).
+  - @{b}Select > Subject @{ub}- the AI finds the main subject (see @{"chapter 19" link "aisubject"}).
+  - @{b}Select > Color Range... @{ub}- selects by color with fuzziness, with live
+    preview.
+  - @{b}Select > Grow / Similar @{ub}- extends the selection to similar colors (Magic
+    Wand tolerance).
+  - @{b}Select > Modify @{ub}- Feather (Shift+F6), Expand, Contract, Border (a soft
+    band of the given width along the edge), Smooth (removes jagged edges
+    and stray pixels).
+  - @{b}Select > Inverse @{ub}(Shift+Ctrl+I), @{b}Deselect @{ub}(Ctrl+D), @{b}Reselect
+    @{ub}(Shift+Ctrl+D).
+  - @{b}Select > Save Selection @{ub}keeps up to 8 selections in the document (also
+    in .aps files); @{b}Load Selection... @{ub}brings one back - new, added,
+    subtracted or intersected, optionally inverted.
+  - @{b}Select > Transform Selection @{ub}scales, rotates or bends the selection
+    itself (not the pixels), with the same handles and modes as Free
+    Transform.
+  - @{b}Select > Edit in Quick Mask Mode @{ub}(Q): the area outside the selection
+    turns red. Paint with black to remove, white to add, gray for soft edges
+    - with any brush, filter or gradient. Press Q again to get the selection
+    back.
+
+What you can do with a selection:
+
+  - @{b}Edit > Fill... @{ub}(a color or the pattern from @{b}Edit > Define Pattern@{ub}) and
+    @{b}Edit > Stroke... @{ub}(inside, center or outside).
+  - @{b}Edit > Paste Special > Paste in Place @{ub}pastes at the original position,
+    @{b}Paste Into @{ub}pastes into the selection as a layer with a mask.
+  - Ctrl+J copies it to a new layer, Shift+Ctrl+J cuts it.
+  - Filters and adjustments only work inside it.
+  - @{b}Generative Fill @{ub}and @{b}Remove @{ub}from the @{"task bar" link "aibar"}.
+
+  @{"Picture: Select menu" link "GuideImages/menu_select.iff/main"}
+
+@endnode
+
+@node layers "8. Layers, groups and masks"
+@{b}8. Layers, groups and masks@{ub}
+
+@{b}Layers panel@{ub}
+
+  - Click the eye to show/hide, click a row to make it active, double-click
+    the name to rename.
+  - Drag rows to change the order or to drop a layer into a group.
+  - Each layer has a @{b}blend mode @{ub}(25 modes: Multiply, Screen, Overlay, Soft
+    Light, Color, ...), @{b}Opacity @{ub}and @{b}Fill@{ub}. @{b}Lock@{ub}: transparency, pixels,
+    position or all. @{b}Layer > Hide Layers @{ub}(Ctrl+,) hides all selected layers
+    (or shows them again if the active one is hidden), @{b}Layer > Lock
+    Layers... @{ub}(Ctrl+/) sets the locks of all selected layers at once. @{b}Layer
+    > Align @{ub}lines up the selected layers by their top edges, vertical
+    centers, bottom edges, left edges, horizontal centers or right edges:
+    with a selection to the selection, with several layers to their common
+    bounds, with one layer to the canvas. @{b}Layer > Distribute @{ub}spaces three or
+    more selected layers evenly (the outermost two stay where they are).
+    Both are one undo step.
+  - @{b}Several layers@{ub}: Ctrl+click adds, Shift+click selects a range, @{b}Select >
+    All Layers @{ub}(Alt+Ctrl+A). Selected layers can be moved, grouped, merged
+    or deleted together.
+
+@{b}Groups@{ub}
+
+Ctrl+G groups the selected layers. Fold with the triangle. Blend mode @{i}Pass
+Through @{ui}or isolated, with opacity and mask.
+
+@{b}Layer masks@{ub}
+
+  - Add with the mask button at the bottom of the panel or @{b}Layer > Layer
+    Mask@{ub}.
+  - Click the mask thumbnail to paint into the mask: black hides, white
+    shows.
+  - @{b}Shift+click @{ub}the mask thumbnail disables/enables it (or @{i}Disable @{ui}in the
+    Properties panel).
+  - The small @{b}chain @{ub}between the thumbnails links layer and mask - click it
+    to unlink. A linked mask goes along when the layer is moved, scaled,
+    rotated, flipped or distorted. Unlinked, the Move tool moves only the
+    mask while the mask is active.
+
+@{b}More layer types@{ub}
+
+  - @{b}Clipping masks @{ub}(Alt+Ctrl+G): a layer is only visible where the layer (or
+    group) below has pixels.
+  - @{b}Adjustment layers @{ub}(round button, or @{b}Layer > New Adjustment Layer@{ub}):
+    non-destructive Brightness/Contrast, Levels, Curves, Exposure, Vibrance,
+    Hue/Saturation, Desaturate, Color Balance, Black & White, Photo Filter,
+    Channel Mixer, Invert, Threshold, Posterize, Gradient Map, Selective
+    Color.
+  - @{b}Fill layers @{ub}(@{b}Layer > New Fill Layer@{ub}): @{b}Solid Color @{ub}or @{b}Gradient @{ub}(two
+    colors, angle, scale, linear or radial) across the whole canvas. With a
+    selection, the layer mask shows the fill only there. @{b}Edit Settings... @{ub}in
+    Properties changes the fill later.
+  - @{b}Layer styles @{ub}(fx button): Drop Shadow, Outer Glow, Stroke, Inner Shadow,
+    Inner Glow, Bevel & Emboss, Satin, Color Overlay and Gradient Overlay
+    (the gradient runs across the whole canvas, or across the layer's
+    contents with @{i}Align with Layer@{ui}). @{b}Layer > Layer Style @{ub}also copies and
+    pastes a style to other layers and hides or shows all effects.
+  - @{b}Generative layers@{ub}: results of the AI features, see @{"chapter 20" link "aigen"}.
+  - @{b}Smart Objects@{ub}: see @{"Smart Objects" link "smart"} below.
+
+  @{"Picture: Color, Properties and Layers panels" link "GuideImages/panels.iff/main"}
+
+  @{"Picture: Layer Style dialog" link "GuideImages/layerstyle.iff/main"}
+
+@endnode
+
+@node smart "Smart Objects"
+@{b}Smart Objects@{ub}
+
+A smart object is a layer that keeps its original picture. Placed layers in
+PSD files come in as smart objects (when the original is a PNG, JPEG, GIF,
+BMP or similar picture); a small badge at the lower right of the thumbnail
+marks them, and the Properties panel says @{i}Smart Object@{ui}.
+
+  - @{b}Free Transform@{ub}, @{b}Flip@{ub}, @{b}Rotate@{ub}, the @{b}Move @{ub}tool and @{b}Image Size @{ub}calculate
+    the layer anew from the original. Shrink it to a quarter and enlarge it
+    again - it stays sharp.
+  - The first transformation of each smart object takes a few seconds,
+    because the original is unpacked; after that, each step is quick.
+  - @{b}Layer > Smart Objects > Convert to Smart Object @{ub}turns a pixel layer into
+    a smart object.
+  - Painting, filters, adjustments and @{b}Distort@{ub}, @{b}Perspective @{ub}or @{b}Warp @{ub}turn
+    it into a normal pixel layer first, as in Photoshop. The History shows
+    this as @{i}Rasterize Smart Object@{ui}; Undo makes it a smart object again.
+    @{b}Layer > Rasterize > Smart Object @{ub}does it by hand.
+  - Smart objects are saved with their original in .aps files. Several
+    layers that share one original store it only once.
+  - Not possible: editing the contents of a smart object, smart filters.
+
+@endnode
+
+@node props "9. Properties panel"
+@{b}9. Properties panel@{ub}
+
+Shows the settings of the active layer. Click its header to fold it away.
+
+@{b}Pixel layer@{ub}
+    Position and size, Free Transform, Flip H / Flip V
+
+@{b}Type layer@{ub}
+    Size, tracking, leading and alignment
+
+@{b}Adjustment layer@{ub}
+    Its sliders, live. Levels/Curves: button @{i}Edit Levels... @{ui}/ @{i}Edit Curves...
+    @{ui}with histogram
+
+@{b}Smart Object@{ub}
+    Position and size, Free Transform, Flip H / Flip V (calculated from the
+    original)
+
+@{b}Group@{ub}
+    Number of layers, Ungroup, Merge Group
+
+@{b}Generative layer@{ub}
+    Prompt, variants < 1 / 2 >, Generate again (see @{"chapter 20" link "aigen"})
+
+@{b}Layer mask@{ub}
+    Invert, Apply, Disable/Enable, Delete
+
+@endnode
+
+@node type "10. Type"
+@{b}10. Type@{ub}
+
+  - Choose the Type tool and click into the image to type - or drag a box
+    for @{b}paragraph text @{ub}that wraps automatically.
+  - Return starts a new line, @{b}Ctrl+Return @{ub}or the @{i}Commit @{ui}button finishes, @{b}Esc
+    @{ub}cancels.
+  - Click an existing text with the Type tool to edit it again.
+  - Options bar and @{b}Type @{ub}menu: font, size, alignment, anti-aliasing (Smooth,
+    Sharp, None), @{b}Character... @{ub}(tracking and leading), @{b}Paste Lorem Ipsum@{ub}.
+  - @{b}Layer > Rasterize > Type @{ub}turns text into pixels.
+
+@endnode
+
+@node pen "11. Pen tool and paths"
+@{b}11. Pen tool and paths@{ub}
+
+  @{"Picture: A path with a curve point" link "GuideImages/pen.iff/main"}
+
+  - @{b}Click @{ub}sets a corner point, @{b}drag @{ub}sets a curve point with handles.
+  - Click the first point to close the path. @{b}Return @{ub}ends an open path,
+    @{b}Backspace @{ub}removes the last point.
+  - Drag points or handles to edit the path.
+  - Options bar and @{b}Paths @{ub}panel: @{b}Make Selection @{ub}(Ctrl+Return), @{b}Fill Path
+    @{ub}(foreground color), @{b}Stroke Path @{ub}(with the current brush), @{b}Delete Path@{ub}.
+  - Path changes can be undone; the path is saved in .aps files.
+
+  @{"Picture: Options bar of the Pen tool" link "GuideImages/penbar.iff/main"}
+
+@endnode
+
+@node transform "12. Transform and Liquify"
+@{b}12. Transform and Liquify@{ub}
+
+  - @{b}Edit > Free Transform @{ub}(Ctrl+T): scale, rotate, flip - Return applies,
+    Esc cancels. The options bar switches between @{b}Free@{ub}, @{b}Distort @{ub}(move each
+    corner freely), @{b}Perspective @{ub}(the opposite corner follows) and @{b}Warp @{ub}(bend
+    the image with a 4×4 mesh).
+  - @{b}Edit > Transform @{ub}also has @{b}Scale @{ub}(no rotating), @{b}Rotate @{ub}(the handles turn
+    too) and @{b}Skew @{ub}(edges and corners move only along their own direction).
+    Ctrl+T switches back to Free. @{b}Again @{ub}(Shift+Ctrl+T) repeats the last
+    transformation on the active layer or selection.
+  - @{b}Filter > Liquify... @{ub}(Shift+Ctrl+X) works directly on the canvas: @{b}Forward
+    Warp @{ub}pushes pixels, @{b}Reconstruct @{ub}paints the original back, @{b}Pucker@{ub}, @{b}Bloat
+    @{ub}and @{b}Twirl @{ub}keep working while you hold the mouse. Size and Pressure are
+    in the options bar; Return applies, Esc cancels.
+  - @{b}Image@{ub}: Image Size, Canvas Size, Image Rotation (180°, 90°, arbitrary,
+    flip canvas), Crop, Trim, Reveal All, Duplicate. Type layers stay
+    editable when the canvas is rotated or flipped, and also with Free
+    Transform, Flip and Rotate (Distort, Perspective and Warp convert them
+    to pixels, as in Photoshop).
+  - @{b}Straighten @{ub}a tilted photo with the @{"Ruler" link "tools"}: draw along something that
+    should be level and click @{i}Straighten@{ui}.
+  - Pixels moved outside the canvas are kept and come back with @{b}Image >
+    Reveal All @{ub}or when moved back.
+  - A linked layer mask is transformed together with the layer.
+    @{"Smart objects" link "smart"} are calculated from their original.
+
+@endnode
+
+@node adjust "13. Adjustments and filters"
+@{b}13. Adjustments and filters@{ub}
+
+@{b}Image > Adjustments@{ub}: Brightness/Contrast, Levels (Ctrl+L), Curves (Ctrl+M),
+Exposure, Vibrance, Hue/Saturation (Ctrl+U), Desaturate, Color Balance,
+Black & White, Photo Filter, Channel Mixer, Invert (Ctrl+I), Threshold,
+Posterize, Gradient Map, Selective Color, Shadows/Highlights, Equalize - all
+with live preview. @{b}Image > Auto Tone@{ub}, @{b}Auto Contrast @{ub}and @{b}Auto Color @{ub}correct
+in one click. For non-destructive work use @{"adjustment layers" link "layers"}.
+
+@{b}Edit > Fade... @{ub}right after a filter, adjustment or brush stroke lowers its
+opacity and can blend it with another mode (Multiply, Screen, Overlay, ...).
+
+@{b}Filter @{ub}(each group is a submenu): @{i}Blur@{ui}: Average, Blur, Blur More, Box,
+Gaussian, Motion, Radial - @{i}Distort@{ui}: Pinch, Polar Coordinates, Ripple,
+Spherize, Twirl, Wave - @{i}Noise@{ui}: Add Noise, Despeckle, Dust & Scratches,
+Median - @{i}Pixelate@{ui}: Crystallize, Mosaic - @{i}Render@{ui}: Clouds, Difference Clouds -
+@{i}Sharpen@{ui}: Sharpen, Sharpen More, Unsharp Mask - @{i}Stylize@{ui}: Diffuse, Emboss,
+Find Edges, Oil Paint, Solarize, Wind - @{i}Other@{ui}: High Pass, Maximum, Minimum,
+Offset. Plus @{b}Liquify@{ub}. @{b}Ctrl+F @{ub}repeats the last filter.
+
+With a selection, filters only work inside it. With a mask active, they work
+on the mask.
+
+@{b}Filter > Amiga@{ub}: Reduce Colors and palettes, see @{"chapter 22" link "amiga"}.
+
+  @{"Picture: Filter menu" link "GuideImages/menu.iff/main"}
+
+@{b}Levels @{ub}shows the histogram of the layer (or of the selection). Drag the
+triangles under it: black point, gamma (gray) and white point; the lower bar
+sets the output range. The darkened bars are the tones that get clipped.
+Click a number to type a value. With @{i}Channel @{ui}you adjust Red, Green or Blue
+on their own (for example to remove a color cast); the RGB values are
+applied on top.
+
+@{i}Auto @{ui}sets black and white point so that only 0.1 % of the pixels are clipped
+- a quick, safe contrast boost. @{i}Reset @{ui}goes back to 0 / 1.00 / 255.
+
+@{b}Curves @{ub}shows the histogram of the chosen channel behind the curve.
+
+As adjustment layer: the sliders are in the Properties panel, the button
+@{i}Edit Levels... @{ui}opens this dialog with the histogram of the image below.
+
+  @{"Picture: Levels dialog" link "GuideImages/levels.iff/main"}
+
+@endnode
+
+@node ai "14. Overview and setup"
+@{b}14. Overview and setup@{ub}
+
+AmiPixelShop can use current image AI models to fill, remove, extend and cut
+out image content - directly from the Amiga, over an encrypted connection.
+
+@{b}@{"Generative Fill" link "aifill"}@{ub}
+    Task bar, Edit menu
+    New content in the selection, from your description
+
+@{b}@{"Remove" link "airemove"}@{ub}
+    Task bar, Edit menu, Spot Healing Brush
+    Objects disappear, the background is continued
+
+@{b}@{"Extend" link "aiextend"}@{ub}
+    Task bar on empty canvas
+    The image is continued into transparent areas
+
+@{b}@{"Select Subject" link "aisubject"}@{ub}
+    Task bar, Select menu
+    Selection of the main subject
+
+@{b}@{"Remove Background" link "aisubject"}@{ub}
+    Task bar, Layer menu
+    Layer mask that hides the background
+
+The work is done by models on the internet. AmiPixelShop sends only the part
+of the image that is needed, and puts the result back @{b}only inside your
+selection @{ub}on a new layer - the rest of the picture stays pixel-identical and
+the original layer is never changed.
+
+@{b}What you need@{ub}
+
+  1. @{b}Roadshow @{ub}(bsdsocket.library) and @{b}AmiSSL v5 @{ub}(Aminet:
+     util/libs/AmiSSL-v5-OS3).
+  2. An account at @{b}openrouter.ai @{ub}with some credit. OpenRouter gives access
+     to many image models with one key. Create a key under @{i}Keys@{ui}; it is a
+     good idea to set a @{b}credit limit @{ub}for it (for example 5 $).
+  3. Enter the key in AmiPixelShop: @{b}Edit > AI API Key...@{ub}, paste or type it,
+     press Return. AmiPixelShop stores it in
+     ENVARC:AmiPixelShop/openrouter.key, checks it at once and shows how
+     much has been used and how much of the limit is left.
+
+@{b}Costs and privacy@{ub}
+
+  - One request costs about @{b}3.4 to 4 US cents @{ub}with the default models (Nano
+    Banana Pro: about 13 cents). The status bar shows the cost of every
+    request and the total of the session.
+  - A request takes about @{b}10 to 15 seconds@{ub}. You can keep working meanwhile.
+  - The selected part of the image is sent to OpenRouter and the model
+    provider (Google). Do not use the AI features for pictures that must
+    stay private.
+
+@endnode
+
+@node aibar "15. The contextual task bar"
+@{b}15. The contextual task bar@{ub}
+
+Like in today's image editors, a small bar floats below the image and offers
+the AI functions that fit the moment:
+
+@{b}No selection (Move or selection tool active)@{ub}
+    @{b}Select Subject @{ub}and @{b}Remove Background@{ub}
+
+  @{"Picture: Task bar without selection" link "GuideImages/ai_nosel.iff/main"}
+
+@{b}With a selection@{ub}
+    @{b}Generative Fill @{ub}and @{b}Remove@{ub}
+
+  @{"Picture: Task bar below a selection" link "GuideImages/ai_taskbar.iff/main"}
+
+@{b}While the AI works@{ub}
+    Seconds so far; @{b}Cancel @{ub}stops the request. You can keep working.
+
+  @{"Picture: Generating..." link "GuideImages/ai_generating.iff/main"}
+
+The bar always stays outside the image (below it, above it if there is no
+room, else at the bottom of the window). @{b}Window > Contextual Task Bar @{ub}hides
+or shows it; all functions are also in the menus:
+
+  @{"Picture: Edit menu with the AI entries" link "GuideImages/menu_edit.iff/main"}
+
+  @{"Picture: Layer menu with Remove Background" link "GuideImages/menu_layer.iff/main"}
+
+@endnode
+
+@node aifill "16. Generative Fill"
+@{b}16. Generative Fill@{ub}
+
+  1. Select an area with any selection tool. A rough rectangle is fine.
+  2. Click @{b}Generative Fill @{ub}in the task bar (or @{b}Edit > Generative Fill...@{ub}).
+  3. Describe what should appear, in English works best, for example @{i}a small
+     brown dog sitting in the grass@{ui}.
+  4. Press @{b}Return @{ub}or click @{b}Generate@{ub}.
+
+After about 10-15 seconds the result appears on a new layer named @{i}Gen: ...
+@{ui}with your selection as layer mask - the original is untouched. Light,
+perspective and colors are matched to the picture.
+
+Leave the description @{b}empty @{ub}to fill the area so that it fits the
+surroundings.
+
+  @{"Picture: Generative Fill with a prompt" link "GuideImages/ai_prompt.iff/main"}
+
+@endnode
+
+@node airemove "17. Remove objects"
+@{b}17. Remove objects@{ub}
+
+@{b}With a selection@{ub}
+
+Select the object - generously, including its shadow - and click @{b}Remove @{ub}in
+the task bar (or @{b}Edit > Generative Remove@{ub}).
+
+  @{"Picture: Before: lamp post selected" link "GuideImages/ai_remove_a.iff/main"}
+
+  @{"Picture: After: lamp post removed" link "GuideImages/ai_remove_b.iff/main"}
+
+@{b}With the brush@{ub}
+
+Choose the @{b}Spot Healing Brush @{ub}(J) and check @{b}Generative AI @{ub}in the options
+bar:
+
+  @{"Picture: Options bar: Generative AI" link "GuideImages/ai_brushbar.iff/main"}
+
+Paint over the object - the stroke is shown in pink. When you release the
+mouse the object is removed. You do not have to cover it completely: parts
+next to the stroke that belong to the object are removed too.
+
+  @{"Picture: Pink stroke over the dog" link "GuideImages/ai_brush.iff/main"}
+
+  @{"Picture: Dog removed" link "GuideImages/ai_brush_b.iff/main"}
+
+@endnode
+
+@node aiextend "18. Extend the image (outpainting)"
+@{b}18. Extend the image (outpainting)@{ub}
+
+  1. Make the canvas larger: @{b}Image > Canvas Size... @{ub}or drag the @{b}Crop @{ub}frame
+     beyond the image. The new area is transparent.
+  2. Select the empty area, ideally with a little overlap into the picture -
+     or everything (Ctrl+A).
+  3. Click @{b}Remove @{ub}(no description) to continue the scene, or @{b}Generative Fill
+     @{ub}with a description of what should be there.
+
+  @{"Picture: Picture on a larger, transparent canvas" link "GuideImages/ai_extend_a.iff/main"}
+
+  @{"Picture: Picture extended" link "GuideImages/ai_extend_b.iff/main"}
+
+@endnode
+
+@node aisubject "19. Select Subject and Remove Background"
+@{b}19. Select Subject and Remove Background@{ub}
+
+  @{"Picture: Select Subject" link "GuideImages/ai_subject.iff/main"}
+
+  @{"Picture: Remove Background" link "GuideImages/ai_rmbg.iff/main"}
+
+  - @{b}Select Subject @{ub}creates a selection of the main subject - with fine
+    edges, also in hair and fur. Use it for Ctrl+J, filters, adjustments or
+    as a starting point for further selection work.
+  - @{b}Remove Background @{ub}adds a @{b}layer mask @{ub}to the active layer that hides the
+    background. Nothing is deleted: @{i}Disable @{ui}the mask to see everything
+    again, paint into the mask to correct it, or @{i}Apply @{ui}it to remove the
+    background for good.
+  - Both are in the task bar when nothing is selected. Remove Background
+    needs a pixel layer without a mask.
+
+@endnode
+
+@node aigen "20. Generative layers and variants"
+@{b}20. Generative layers and variants@{ub}
+
+Every Generative Fill, Remove or Extend creates a @{b}generative layer @{ub}(@{i}Gen:
+...@{ui}). When it is active, the Properties panel shows:
+
+  - the description you used,
+  - @{b}< 1 / 2 > @{ub}- flip through the variants,
+  - @{b}Generate again @{ub}- asks the AI for one more variant of the same area with
+    the same description.
+
+Up to six variants are kept while the document is open. The shown variant is
+what you see and what is saved. Description and type of the layer are saved
+in .aps files, so @{i}Generate again @{ui}also works later.
+
+Generative layers are normal pixel layers with a mask: move them, change
+opacity, paint into the mask to blend the edge, or merge them down when you
+are done.
+
+  @{"Picture: Properties of a generative layer" link "GuideImages/ai_props.iff/main"}
+
+@endnode
+
+@node aisettings "21. AI settings, costs and tips"
+@{b}21. AI settings, costs and tips@{ub}
+
+@{b}Edit > AI Settings...@{ub}
+
+  @{"Picture: AI Settings dialog" link "GuideImages/ai_settings.iff/main"}
+
+@{b}Fill model@{ub}
+    Used for Generative Fill with a description. @{b}Nano Banana 2.1 @{ub}(default,
+    about 4 cents), @{b}Nano Banana Pro @{ub}(best quality, about 13 cents, slower),
+    @{b}Flash Lite @{ub}(fastest, simpler results).
+
+@{b}Remove/Extend@{ub}
+    Used for Remove, Extend, Select Subject and Remove Background. @{b}Flash
+    Lite @{ub}(default, fast, about 3.4 cents) or Nano Banana 2.1.
+
+@{b}Variants@{ub}
+    1, 2 or 3 variants per Generative Fill. Each variant is a separate
+    request and costs extra.
+
+@{b}Tips@{ub}
+
+  - @{b}Select generously@{ub}: include shadows and reflections of an object you want
+    to remove.
+  - @{b}Small areas@{ub}: AmiPixelShop automatically sends enough surroundings so the
+    AI understands the scene.
+  - @{b}Not happy? @{ub}Click @{i}Generate again@{ui}, or paint into the mask of the
+    generative layer to keep only the good parts.
+  - @{b}Write descriptions in English @{ub}and describe the thing, not the action: @{i}a
+    red rowing boat @{ui}instead of @{i}add a boat@{ui}.
+  - @{b}Large changes@{ub}: several smaller steps often look better than one huge
+    selection.
+
+@{b}Messages@{ub}
+
+@{b}No OpenRouter API key found@{ub}
+    Enter your key with @{b}Edit > AI API Key...@{ub}
+
+@{b}AmiSSL v5 not installed / No TCP/IP stack@{ub}
+    Install AmiSSL v5 and start Roadshow.
+
+@{b}Certificate error@{ub}
+    Check the date and time of your Amiga, update AmiSSL.
+
+@{b}... too similar to an existing image@{ub}
+    The model refuses to reproduce well-known published photos. Try a larger
+    selection or add a description.
+
+@{b}blocked by the model's safety filter@{ub}
+    The model does not process this content.
+
+@{b}Timeout@{ub}
+    No answer for a long time - check the network and try again.
+
+@endnode
+
+@node amiga "22. Amiga colors and IFF"
+@{b}22. Amiga colors and IFF@{ub}
+
+@{b}Reduce Colors@{ub}
+
+@{b}Filter > Amiga > Reduce Colors... @{ub}builds the best palette for the image and
+shows the result live, together with the palette:
+
+  @{"Picture: Reduce Colors with a 32 color OCS palette" link "GuideImages/reduce.iff/main"}
+
+@{b}Palette@{ub}
+    @{i}Adaptive @{ui}(24 bit colors, for AGA and RTG), @{i}OCS 12-bit @{ui}(4 bit per
+    channel, like OCS/ECS hardware), @{i}MagicWB @{ui}(the 8 MagicWB colors stay, the
+    rest is chosen for the image), @{i}Grayscale @{ui}or @{i}Fixed @{ui}(a given palette, see
+    below).
+
+@{b}Mode@{ub}
+    @{i}Normal @{ui}with 2 to 256 colors, @{i}EHB @{ui}(32 colors plus 32 half-bright ones -
+    both halves are optimized together), @{i}HAM6 @{ui}and @{i}HAM8 @{ui}(each pixel picks the
+    best of a palette color or changing one channel of its left neighbour).
+
+@{b}Dither@{ub}
+    @{i}None@{ui}, @{i}Floyd-Steinberg @{ui}(smoothest gradients), @{i}Atkinson @{ui}(crisper, keeps
+    more contrast) or @{i}Ordered @{ui}(regular 8×8 pattern, good for animations).
+    @{b}Amount @{ub}sets the strength.
+
+@{b}Optimize Palette@{ub}
+    Refines the palette further for the best match as the eye sees it.
+
+@{b}IFF export@{ub}
+
+@{b}File > Export > IFF ILBM... @{ub}writes a standard IFF picture (also @{b}Save As @{ub}with
+the ending .iff): with the palette of the last @{i}Reduce Colors@{ui}, or reduced
+automatically to the color mode of the document. The screen mode
+(Lowres/Hires, Interlace, EHB, HAM) is stored in the file, so viewers and
+paint programs show it correctly. The palette and settings are also saved in
+.aps files.
+
+@{b}Fixed palettes@{ub}
+
+For graphics that must fit an existing picture or game:
+
+  - @{b}Filter > Amiga > Load Palette... @{ub}takes the palette of any IFF picture or
+    palette file and opens @{i}Reduce Colors @{ui}with @{i}Palette: Fixed@{ui}, so you see at
+    once how the image looks with these colors.
+  - @{b}Use Current Palette as Fixed @{ub}keeps the palette of the last reduction for
+    further images.
+  - @{b}Save Palette... @{ub}writes it as an IFF palette file (as DPaint does).
+  - The fixed palette is saved in .aps files.
+
+@{b}Brushes and foreign IFF files@{ub}
+
+  - Transparent areas are kept. With transparency, color 0 is reserved for
+    transparent pixels (the usual DPaint brush); the export stores it as
+    transparent color. For HAM, or when a palette has no free entry, a mask
+    plane is written instead.
+  - IFF brushes with a transparent color or a mask plane open with their
+    transparency.
+  - IFF pictures from other programs open with their palette and mode: 1 to
+    8 bitplanes, EHB, HAM6, HAM8, 24 bit, mask plane and DPaint PBM. Opened,
+    edited and exported again, the palette stays the same.
+
+@endnode
+
+@node arexx "23. ARexx"
+@{b}23. ARexx@{ub}
+
+While AmiPixelShop runs it has the ARexx port AMIPIXELSHOP. Example:
+
+  /* Correct a picture and save it as PNG */
+  ADDRESS 'AMIPIXELSHOP'
+  OPTIONS RESULTS
+  'OPEN Work:Pictures/photo.jpg'
+  'MENU Image/Auto Tone'
+  'MENU Filter/Sharpen/Sharpen More'
+  'SAVE RAM:photo.png'
+  'INFO'
+  SAY RESULT
+
+@{b}OPEN file@{ub}
+    Opens a picture in a new tab.
+
+@{b}SAVE [file]@{ub}
+    Saves the current document; the ending chooses the format (.aps, .png,
+    .jpg, .iff). Without a name: under its own name.
+
+@{b}NEW width height [TRANSPARENT]@{ub}
+    New document, white or transparent.
+
+@{b}CLOSE [FORCE], QUIT [FORCE]@{ub}
+    Closes the document or quits; FORCE does not ask about unsaved changes.
+
+@{b}MENU path@{ub}
+    Runs any menu command, e.g. MENU Image/Adjustments/Invert. Commands with
+    a dialog open it for the user; while a dialog is open, further commands
+    return 5.
+
+@{b}UNDO, REDO@{ub}
+    One step back or forward.
+
+@{b}SELECT x y w h [ADD|SUBTRACT|INTERSECT]@{ub}
+    Rectangular selection; SELECTALL, DESELECT.
+
+@{b}FGCOLOR [rrggbb], BGCOLOR [rrggbb]@{ub}
+    Sets the color, or returns it without an argument.
+
+@{b}INFO@{ub}
+    Returns width, height, number of layers, active layer, modified (0/1),
+    number of documents and the name.
+
+@{b}DOCUMENT n@{ub}
+    Switches to tab @{i}n @{ui}(0 = first).
+
+@{b}VERSION, HELP@{ub}
+    Returns the version or the list of commands.
+
+@{b}TOFRONT, TOBACK@{ub}
+    Brings the AmiPixelShop screen to the front or sends it back.
+
+Return codes: 0 = OK, 5 = busy (a dialog is open, try again later), 10 =
+error.
+
+@endnode
+
+@node files "24. File formats"
+@{b}24. File formats@{ub}
+
+Format   Open  Save
+-------  ----  ----
+@{b}.aps@{ub}     yes   yes   Native format: layers, groups, masks, styles,
+                       adjustment and fill layers, smart objects, editable
+                       text, paths, palettes, AI prompts.
+@{b}.psd@{ub}     yes   -     Layered files (RGB or grayscale, 8 bit, all
+                       compressions): layers, groups, masks, clipping masks,
+                       blend modes, opacity and fill, adjustment layers,
+                       fill layers, layer styles and smart objects. Text and
+                       shape layers come in as pixels. Files too large for
+                       the memory can be opened flattened.
+@{b}.png@{ub}     yes   yes   With transparency.
+@{b}.jpg@{ub}     yes   yes   Flattened, quality 90.
+@{b}.iff@{ub}     yes   yes   IFF ILBM and PBM, 1-8 bitplanes, EHB, HAM6/HAM8,
+                       24 bit, brushes with transparency. See
+                       @{"Amiga colors and IFF" link "amiga"}.
+@{b}.tif@{ub}     yes   -     Uncompressed, LZW, PackBits and Deflate; RGB(A),
+                       grayscale, palette, 1-16 bit, CMYK (simple
+                       conversion). Read by AmiPixelShop itself.
+other    yes   -     GIF, BMP, TGA built in; more formats via installed
+                       datatypes.
+
+From the Shell several pictures open at once: AmiPixelShop pic1.iff pic2.png
+pic3.psd.
+
+@endnode
+
+@node keys "25. Keyboard shortcuts"
+@{b}25. Keyboard shortcuts@{ub}
+
+"Ctrl" also works with the Amiga keys. Tool keys: see the @{"Tools" link "tools"} table.
+
+Ctrl+N / Ctrl+O          New / Open
+Ctrl+S / Shift+Ctrl+S    Save / Save As
+Alt+Ctrl+S               Save a Copy
+Ctrl+W / Alt+Ctrl+W      Close / Close All
+Alt+Ctrl+P               Close Others
+Ctrl+Q                   Quit
+F12                      Revert
+Ctrl+Z / Shift+Ctrl+Z    Undo / Redo
+Alt+Ctrl+Z               Toggle last state
+Ctrl+X / C / V           Cut / Copy / Paste
+Shift+Ctrl+C             Copy Merged
+Shift+F5                 Fill...
+Alt / Ctrl+Backspace     Fill with foreground / background color
+Ctrl+T / Shift+Ctrl+T    Free Transform / Transform Again
+Ctrl+L / M / U / I       Levels / Curves / Hue/Saturation / Invert
+Shift+Ctrl+U             Desaturate
+Ctrl+F                   Last filter
+Shift+Ctrl+X             Liquify
+Alt+Ctrl+I / C           Image Size / Canvas Size
+Q                        Quick Mask on / off
+
+Ctrl+A / Ctrl+D          Select all / Deselect
+Shift+Ctrl+I             Inverse selection
+Shift+Ctrl+D             Reselect
+Shift+F6                 Feather
+Shift+Ctrl+N             New layer
+Ctrl+J / Shift+Ctrl+J    Layer via Copy / via Cut
+Ctrl+G / Shift+Ctrl+G    Group / Ungroup
+Ctrl+E / Shift+Ctrl+E    Merge Down / Merge Visible
+Alt+Ctrl+G               Clipping mask
+Alt+Ctrl+A               Select all layers
+Ctrl+[ / Ctrl+]          Layer down / up
+Ctrl+, / Ctrl+/          Hide layers / Lock layers
+
+Ctrl++ / Ctrl+-          Zoom in / out
+Ctrl+0 / Ctrl+1          Fit on screen / 100%
+Space (hold)             Hand tool
+Ctrl+Tab                 Next document
+X / D                    Swap / reset colors
+, / .                    Brush smaller / larger
+Ctrl+R                   Rulers on / off
+Ctrl+; / Shift+Ctrl+;    Show guides / Snap
+
+@endnode
+
+@node prefs "26. Settings files"
+@{b}26. Settings files@{ub}
+
+@{b}ENVARC:AmiPixelShop.prefs@{ub}
+    Screen mode, toolbar, New Document presets, task bar, rulers, snap, AI
+    and update settings. Delete it (and the copy in ENV:) to reset all
+    settings.
+
+@{b}ENVARC:AmiPixelShop/openrouter.key@{ub}
+    Your OpenRouter API key (set with @{b}Edit > AI API Key...@{ub}).
+
+@endnode
+
+@node limits "27. Known limitations"
+@{b}27. Known limitations@{ub}
+
+  - 8 bit per channel RGB only; no CMYK, no 16 bit.
+  - Up to 64 layers per document.
+  - PSD files can be opened but not saved.
+  - Very large images need a lot of memory (each layer is stored as 32 bit
+    tiles; empty and plain white mask areas take no memory).
+  - AI results are generated at about 1 megapixel and scaled to the
+    selection - very large selections look softer.
+  - Variants of generative layers are not saved, only the one shown.
+  - No graphics tablet support.
+  - Color samplers and the ruler line are not saved; the pattern from Define
+    Pattern is kept until you quit.
+  - Saved selections are lost after Image Size, Canvas Size, Crop or Image
+    Rotation.
+
+@endnode
+
+@node bugs "28. Reporting bugs"
+@{b}28. Reporting bugs@{ub}
+
+Testers are very welcome! Please report bugs and ideas on GitHub:
+
+@{b}https://github.com/radi7777/AmiPixelShop/issues@{ub}
+
+Helpful: what you did, what happened, your setup (PiStorm model, OS version,
+screen mode, RAM) and if possible a screenshot or the image.
+
+@endnode
+
+@node credits "29. License and credits"
+@{b}29. License and credits@{ub}
+
+AmiPixelShop is released under the @{b}MIT License @{ub}- see LICENSE.
+
+Created by a professional art designer, developed with the help of Claude
+(Anthropic). Written in C and 68k assembler. AmiPixelShop is an independent
+project and not affiliated with any other software vendor.
+
+Third party:
+
+  - stb_image, stb_image_write, stb_truetype by Sean Barrett - Public Domain
+    / MIT
+  - zlib by Jean-loup Gailly and Mark Adler - zlib License
+  - TweetNaCl by Daniel J. Bernstein, Bernard van Gastel, Wesley Janssen,
+    Tanja Lange, Peter Schwabe and Sjaak Smetsers - Public Domain (signature
+    check of updates)
+  - AmiSSL (OpenSSL for the Amiga) - used as an installed library
+  - Interface font Open Sans - Apache License 2.0
+  - Icons: Lucide (ISC License), Phosphor Icons (MIT License) and drawings
+    from PhotoCraft / craft-libs by storytold (MIT License) - see
+    Icons/ATTRIBUTION.md
+  - AI image models via OpenRouter - your own account and key
+
+@endnode

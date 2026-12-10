@@ -2,7 +2,7 @@
 """Update-Paket AmiPixelShop.upd fuer den eingebauten Updater (src/update.c) bauen.
 
 Aufruf: tools/mkupd.py <ausgabe.upd>   (im Projektverzeichnis, nach make)
-Enthaelt Programm, Guide, Bilder, LICENSE und Readme - nicht das Icon, damit
+Enthaelt Programm, AmigaGuides (EN/DE) mit Bildern, LICENSE und Readme - nicht das Icon, damit
 eigene Icon-Positionen und Tooltypes erhalten bleiben.
 
 Ab 0.7.1 wird das Paket mit Ed25519 signiert: hinter "END\n" folgt
@@ -12,9 +12,11 @@ Mac in ~/.amipixelshop/upd_sign.key (nie ins Repo, nie in die Dropbox).
 """
 import glob, os, sys, zlib
 
-files = [("AmiPixelShop", "build/AmiPixelShop"), ("Guide.html", "docs/Guide.html"),
+files = [("AmiPixelShop", "build/AmiPixelShop"),
+         ("AmiPixelShop.guide", "docs/AmiPixelShop.guide"),
+         ("AmiPixelShop_DE.guide", "docs/AmiPixelShop_DE.guide"),
          ("LICENSE", "LICENSE"), ("AmiPixelShop.readme", "AmiPixelShop.readme")]
-files += [("images/" + os.path.basename(p), p) for p in sorted(glob.glob("docs/images/*.jpg"))]
+files += [("GuideImages/" + os.path.basename(p), p) for p in sorted(glob.glob("docs/GuideImages/*.iff"))]
 files += [("Icons/" + os.path.basename(p), p) for p in
           ["assets/icons/ATTRIBUTION.md"] + sorted(glob.glob("assets/icons/LICENSE-*.txt"))]
 

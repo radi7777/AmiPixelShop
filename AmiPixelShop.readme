@@ -20,8 +20,9 @@ Source code, bug reports and the latest version:
     https://github.com/radi7777/AmiPixelShop
 
 TESTERS WANTED! There are certainly still many bugs. Please report them
-on GitHub (Issues). Read Guide.html in the archive for instructions
-(works in IBrowse, AWeb and Voyager).
+on GitHub (Issues). Instructions: AmiPixelShop.guide (English) and
+AmiPixelShop_DE.guide (German) in the archive - also Help > User Guide
+or the Help key in the program.
 
 Features
 --------
@@ -102,5 +103,5 @@ Fruehe Beta - Tester gesucht! Fehler bitte auf GitHub melden:
     https://github.com/radi7777/AmiPixelShop
 
 Voraussetzungen: PiStorm (Emu68) oder evtl. 68060 mit FPU, AmigaOS 3.2,
-RTG mit 24/32 Bit, mindestens 128 MB RAM. Anleitung: Guide.html im
-Archiv (IBrowse, AWeb, Voyager).
+RTG mit 24/32 Bit, mindestens 128 MB RAM. Anleitung: AmiPixelShop_DE.guide
+im Archiv, im Programm ueber Help > User Guide oder die Help-Taste.

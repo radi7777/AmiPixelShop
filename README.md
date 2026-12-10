@@ -69,8 +69,10 @@ Classic 68000-68030 machines and AGA/ECS screens are **not** supported.
 2. Unpack it, e.g. to `Work:`, and start `AmiPixelShop`.
 3. Choose a screen mode on the first start.
 
-**Read the HTML Guide for instructions:** [`docs/Guide.html`](docs/Guide.html) - it is included in the archive
-and works in IBrowse, AWeb and Voyager.
+**Instructions:** the AmigaGuide [`docs/AmiPixelShop.guide`](docs/AmiPixelShop.guide) (English) and
+[`docs/AmiPixelShop_DE.guide`](docs/AmiPixelShop_DE.guide) (German) are included in the archive.
+In the program: **Help > User Guide** or the Help key (opens MultiView; German when the Workbench
+language is German).
 
 ## Building from source
 
