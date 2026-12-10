@@ -140,6 +140,8 @@ static BOOL qmask_keeps(LONG c)
            c == CMD_AI_SETTINGS || c == CMD_AI_KEY || c == CMD_UPD_CHECK || c == CMD_UPD_AUTO ||
            c == CMD_NEW || c == CMD_OPEN || c == CMD_SAVE || c == CMD_SAVEAS || c == CMD_QUIT ||
            c == CMD_CLOSE || c == CMD_CLOSE_ALL || c == CMD_NEXT_DOC || c == CMD_EXPORT_IFF ||
+           c == CMD_CLOSE_OTHERS || c == CMD_SAVE_COPY || c == CMD_RECENT_CLEAR ||
+           (c >= CMD_RECENT0 && c <= CMD_RECENT_LAST) ||
            c == CMD_UNDO || c == CMD_REDO || c == CMD_FILL_FG || c == CMD_FILL_BG || c == CMD_ERASE ||
            c == CMD_EDIT_FILL || c == CMD_EDIT_STROKE ||
            (c >= CMD_SEL_ALL && c <= CMD_SMOOTH) || c == CMD_RESELECT ||
@@ -1215,6 +1217,8 @@ static BOOL handle_key(UWORD code, UWORD qual)
         case 0x17: c = CMD_IMAGE_SIZE; break;       /* I */
         case 0x33: c = CMD_CANVAS_SIZE; break;      /* C */
         case 0x11: c = CMD_CLOSE_ALL; break;        /* W */
+        case 0x19: c = CMD_CLOSE_OTHERS; break;     /* P */
+        case 0x21: c = CMD_SAVE_COPY; break;        /* S */
         case 0x31: c = CMD_TOGGLE_LAST; break;      /* Z */
         }
         if (c != CMD_NONE) {
@@ -1538,6 +1542,19 @@ static void close_doc(void)
     redraw_all();
 }
 
+/* in File > Open Recent eintragen, mit vollem Pfad */
+static void recent_add(const char *path)
+{
+    char full[256];
+    BPTR l = Lock((STRPTR)path, ACCESS_READ);
+    if (l && NameFromLock(l, full, sizeof(full)))
+        ui_recent_add(full);
+    else
+        ui_recent_add(path);
+    if (l)
+        UnLock(l);
+}
+
 static void open_file(const char *path)
 {
     char err[80], msg[400];
@@ -1553,6 +1570,7 @@ static void open_file(const char *path)
         return;
     }
     switch_doc(d);
+    recent_add(path);
     status_message("Loaded");
 }
 
@@ -1593,6 +1611,7 @@ static void save_file(const char *path)
     strncpy(doc->path, path, sizeof(doc->path) - 1);
     doc->modified = FALSE;
     ui_draw_tab();
+    recent_add(path);
     status_message("Saved");
 }
 
@@ -1774,12 +1793,74 @@ void do_command(LONG c)
         if (ask_file(FALSE, path, sizeof(path)))
             open_file(path);
         break;
+    case CMD_RECENT0: case CMD_RECENT0 + 1: case CMD_RECENT0 + 2: case CMD_RECENT0 + 3:
+    case CMD_RECENT0 + 4: case CMD_RECENT0 + 5: case CMD_RECENT0 + 6: case CMD_RECENT0 + 7:
+    case CMD_RECENT0 + 8: case CMD_RECENT_LAST: {
+        const char *p = ui_recent_path(c - CMD_RECENT0);
+        BPTR l;
+        if (!p)
+            break;
+        strncpy(path, p, sizeof(path) - 1);
+        path[sizeof(path) - 1] = 0;
+        if (!(l = Lock(path, ACCESS_READ))) {
+            char msg[400];
+            sprintf(msg, "%.250s\nwas not found. Remove it from the list?", path);
+            if (request(msg, "Remove|Keep") == 1)
+                ui_recent_remove(path);
+            break;
+        }
+        UnLock(l);
+        open_file(path);
+        break; }
     case CMD_CLOSE_ALL:
         while (ndocs > 1 && discard_ok())
             close_doc();
         if (ndocs == 1 && discard_ok())
             close_doc();
         break;
+    case CMD_CLOSE_OTHERS: {
+        /* alle ausser dem aktiven; geaenderte werden vorher gezeigt und erfragt */
+        Doc *keep = doc;
+        LONG i = 0;
+        finish_interaction();
+        while (i < ndocs) {
+            if (docs[i] == keep) {
+                i++;
+                continue;
+            }
+            main_activate_doc(docs[i]);
+            if (discard_ok())
+                close_doc();
+            else
+                i++;
+        }
+        main_activate_doc(keep);
+        break; }
+    case CMD_RECENT_CLEAR:
+        ui_recent_clear();
+        break;
+    case CMD_SAVE_COPY: {
+        /* Kopie speichern: Dokument behaelt Namen und Aenderungsstatus */
+        char err[80], msg[400];
+        BOOL ok;
+        ask_title = "Save a Copy (.aps, .png, .jpg, .iff)";
+        ok = ask_file(TRUE, path, sizeof(path));
+        ask_title = NULL;
+        if (!ok)
+            break;
+        if (!strchr(FilePart(path), '.'))
+            strncat(path, ".aps", sizeof(path) - strlen(path) - 1);
+        status_message("Saving...");
+        busy(TRUE);
+        ok = file_save(doc, path, err);
+        busy(FALSE);
+        if (!ok) {
+            sprintf(msg, "Cannot save %.250s:\n%s", path, err);
+            request(msg, "OK");
+            status_message("");
+        } else
+            status_message("Saved a copy");
+        break; }
     case CMD_REVERT: {
         char p[256];
         if (!doc->path[0] || request("Revert to the saved version?\nAll changes will be lost.",
@@ -3521,6 +3602,7 @@ static int app_main(int argc, char **argv)
         }
     }
     ui_prefs_load();
+    ui_recent_load();
     if (rulers_on) {
         view_layout();
         view_fit();

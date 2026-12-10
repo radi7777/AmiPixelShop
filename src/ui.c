@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <intuition/intuition.h>
 #include <dos/dos.h>
+#include <dos/var.h>
 #include <devices/inputevent.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -48,11 +49,15 @@ typedef struct APMenuItem { const char *label, *key; LONG cmd; const struct APMe
 #define SUB(l, s) { l, "", CMD_NONE, s }
 
 static const MenuItem m_export[] = { { "IFF ILBM...", "", CMD_EXPORT_IFF }, END };
+static MenuItem m_recent[RECENT_MAX + 3] = {    /* wird aus der Liste gebaut (recent_menu) */
+    { "No Recent Files", "", CMD_NONE, NULL }, END };
 static const MenuItem m_file[] = {
     { "New...", "Ctrl+N", CMD_NEW }, { "New from Clipboard", "", CMD_NEW_FROM_CLIP },
-    { "Open...", "Ctrl+O", CMD_OPEN }, SEP,
-    { "Close", "Ctrl+W", CMD_CLOSE }, { "Close All", "Alt+Ctrl+W", CMD_CLOSE_ALL }, SEP,
+    { "Open...", "Ctrl+O", CMD_OPEN }, SUB("Open Recent", m_recent), SEP,
+    { "Close", "Ctrl+W", CMD_CLOSE }, { "Close All", "Alt+Ctrl+W", CMD_CLOSE_ALL },
+    { "Close Others", "Alt+Ctrl+P", CMD_CLOSE_OTHERS }, SEP,
     { "Save", "Ctrl+S", CMD_SAVE }, { "Save As...", "Shift+Ctrl+S", CMD_SAVEAS },
+    { "Save a Copy...", "Alt+Ctrl+S", CMD_SAVE_COPY },
     { "Revert", "F12", CMD_REVERT }, SEP, SUB("Export", m_export), SEP,
     { "Quit", "Ctrl+Q", CMD_QUIT }, END };
 static const MenuItem m_fill[] = {
@@ -2922,7 +2927,7 @@ static BOOL cmd_enabled(LONG c)
         return doc->hassel;
     case CMD_SEL_LOAD: case CMD_SEL_SAVED_CLEAR:
         return doc->nasel > 0;
-    case CMD_NEXT_DOC: case CMD_CLOSE_ALL:
+    case CMD_NEXT_DOC: case CMD_CLOSE_ALL: case CMD_CLOSE_OTHERS:
         return ndocs > 1;
     }
     return c > CMD_NONE;
@@ -2967,11 +2972,18 @@ static const MenuItem m_alias[] = {
     { "Export as IFF ILBM...", "", CMD_EXPORT_IFF }, { "Delete Layer", "", CMD_LAYER_DEL },
     { "Rasterize Type", "", CMD_RASTERIZE }, END };
 
+static LONG recent_cmd(const char *name);
+
 LONG ui_find_menu(const char *path, BOOL *enabled)
 {
     const char *sl = strchr(path, '/'), *last = strrchr(path, '/');
     LONG i, c;
     *enabled = FALSE;
+    /* File/Open Recent/<Pfad oder Dateiname>: Pfade enthalten selbst '/' */
+    if (!strncasecmp(path, "File/Open Recent/", 17) && (c = recent_cmd(path + 17)) > CMD_NONE) {
+        *enabled = TRUE;
+        return c;
+    }
     for (i = 0; i < NMENUS; i++) {
         if (sl) {
             if (label_eq(menu_items[i], path, sl - path) && (c = find_in(menus[i], sl + 1, FALSE, enabled)) > CMD_NONE)
@@ -3025,9 +3037,9 @@ static BOOL item_toggle(LONG c)
 }
 
 /* UTF-8 (unsere Texte) -> Latin-1 (Systemschrift) */
+static LONG used;                /* belegt in alab (0 = Menues neu bauen) */
 static char *alab_put(const char *t)
 {
-    static LONG used;
     char *d = alab + used, *r = d;
     const UBYTE *p = (const UBYTE *)t;
     if (used + (LONG)strlen(t) + 1 > (LONG)sizeof(alab))
@@ -3090,6 +3102,159 @@ static void anm_build(void)
         }
     }
     anm[anm_n].nm_Type = NM_END;
+}
+
+/* ---- File > Open Recent ---- */
+static char recent[RECENT_MAX][256];
+static LONG nrecent;
+static char rlab[RECENT_MAX][72];
+
+/* Untermenue aus der Liste; lange Pfade als "Work:...name" */
+static void recent_menu(void)
+{
+    LONG i, n = 0;
+    for (i = 0; i < nrecent; i++) {
+        const char *p = recent[i];
+        LONG len = strlen(p);
+        if (len < (LONG)sizeof(rlab[0]))
+            strcpy(rlab[i], p);
+        else {
+            const char *f = FilePart((STRPTR)p), *c = strchr(p, ':');
+            LONG v = c ? c - p + 1 : 0, fl = strlen(f);
+            if (v > 20)
+                v = 0;
+            if (fl > (LONG)sizeof(rlab[0]) - 5 - v)
+                f += fl - ((LONG)sizeof(rlab[0]) - 5 - v);
+            sprintf(rlab[i], "%.*s...%s", (int)v, p, f);
+        }
+        m_recent[n].label = rlab[i];
+        m_recent[n].key = "";
+        m_recent[n].cmd = CMD_RECENT0 + i;
+        m_recent[n++].sub = NULL;
+    }
+    if (!nrecent) {
+        m_recent[n].label = "No Recent Files";
+        m_recent[n].key = "";
+        m_recent[n].cmd = CMD_NONE;
+        m_recent[n++].sub = NULL;
+    }
+    memset(&m_recent[n++], 0, sizeof(MenuItem));                /* Trennlinie */
+    m_recent[n].label = "Clear Recent File List";
+    m_recent[n].key = "";
+    m_recent[n].cmd = nrecent ? CMD_RECENT_CLEAR : CMD_NONE;
+    m_recent[n++].sub = NULL;
+    m_recent[n].label = NULL;
+    m_recent[n].cmd = -1;
+}
+
+static void recent_changed(void)
+{
+    char *b = AllocVec(RECENT_MAX * 257 + 1, MEMF_ANY), *q;
+    LONG i;
+    if (b) {
+        /* nicht q += sprintf(): der Rueckgabewert von libnix-sprintf ist unzuverlaessig */
+        for (q = b, i = 0; i < nrecent; i++) {
+            LONG len = strlen(recent[i]);
+            memcpy(q, recent[i], len);
+            q += len;
+            *q++ = '\n';
+        }
+        *q = 0;
+        UnLock(CreateDir("ENV:AmiPixelShop"));
+        UnLock(CreateDir("ENVARC:AmiPixelShop"));
+        if (nrecent && q - b <= RECENT_MAX * 257)
+            SetVar("AmiPixelShop/recent", b, q - b, GVF_GLOBAL_ONLY | GVF_SAVE_VAR | GVF_BINARY_VAR);
+        else {
+            DeleteVar("AmiPixelShop/recent", GVF_GLOBAL_ONLY);
+            DeleteFile("ENVARC:AmiPixelShop/recent");
+        }
+        FreeVec(b);
+    }
+    recent_menu();
+    /* Menues neu bauen (andere Zahl von Eintraegen) */
+    anm_n = 0;
+    used = 0;
+    if (amenu_win)
+        ui_menus_attach();
+}
+
+void ui_recent_load(void)
+{
+    char *b = AllocVec(RECENT_MAX * 257 + 1, MEMF_ANY), *p, *e;
+    nrecent = 0;
+    if (b) {
+        LONG n = GetVar("AmiPixelShop/recent", b, RECENT_MAX * 257, GVF_GLOBAL_ONLY | GVF_BINARY_VAR);
+        if (n > 0) {
+            b[n] = 0;
+            for (p = b; *p && nrecent < RECENT_MAX; p = e) {
+                LONG len;
+                if (!(e = strchr(p, '\n')))
+                    e = p + strlen(p);
+                len = e - p;
+                if (len > 0 && len < (LONG)sizeof(recent[0])) {
+                    memcpy(recent[nrecent], p, len);
+                    recent[nrecent++][len] = 0;
+                }
+                if (*e)
+                    e++;
+            }
+        }
+        FreeVec(b);
+    }
+    recent_menu();
+}
+
+static LONG recent_find(const char *path)
+{
+    LONG i;
+    for (i = 0; i < nrecent; i++)
+        if (!strcasecmp(recent[i], path))
+            return i;
+    return -1;
+}
+
+/* nach Oeffnen/Speichern: nach oben */
+void ui_recent_add(const char *path)
+{
+    LONG i = recent_find(path);
+    if (!path[0] || strlen(path) >= sizeof(recent[0]) || i == 0)
+        return;
+    if (i < 0)
+        i = nrecent < RECENT_MAX ? nrecent++ : RECENT_MAX - 1;
+    for (; i > 0; i--)
+        strcpy(recent[i], recent[i - 1]);
+    strcpy(recent[0], path);
+    recent_changed();
+}
+
+void ui_recent_remove(const char *path)
+{
+    LONG i = recent_find(path);
+    if (i < 0)
+        return;
+    for (nrecent--; i < nrecent; i++)
+        strcpy(recent[i], recent[i + 1]);
+    recent_changed();
+}
+
+void ui_recent_clear(void)
+{
+    nrecent = 0;
+    recent_changed();
+}
+
+static LONG recent_cmd(const char *name)
+{
+    LONG i;
+    for (i = 0; i < nrecent; i++)
+        if (!strcasecmp(recent[i], name) || !strcasecmp(FilePart(recent[i]), name))
+            return CMD_RECENT0 + i;
+    return CMD_NONE;
+}
+
+const char *ui_recent_path(LONG i)
+{
+    return i >= 0 && i < nrecent ? recent[i] : NULL;
 }
 
 /* Menues ans (neue) Fenster haengen */

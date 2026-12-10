@@ -586,6 +586,14 @@ LONG doc_layer_at(LONG x, LONG y, BOOL group);
 extern LONG move_autosel, move_autogroup;
 void doc_delete_picked(void);
 BOOL doc_delete_hidden(void);
+
+/* zuletzt geoeffnete Dateien (File > Open Recent), ENV(ARC):AmiPixelShop/recent */
+#define RECENT_MAX 10
+void ui_recent_load(void);
+void ui_recent_add(const char *path);
+void ui_recent_remove(const char *path);
+void ui_recent_clear(void);
+const char *ui_recent_path(LONG i);
 void doc_group_picked(const char *name);
 void doc_merge_picked(void);
 void doc_clip_toggle(void);               /* Anzahl Ebenen im Block (Gruppe samt Kindern) */
@@ -853,6 +861,8 @@ enum {
     CMD_QUICKMASK, CMD_TF_SELECTION,
     CMD_DEFINE_PATTERN, CMD_RULER_STRAIGHTEN,
     CMD_WINMODE, CMD_LAYER_DEL_HIDDEN,
+    CMD_SAVE_COPY, CMD_CLOSE_OTHERS, CMD_RECENT_CLEAR,
+    CMD_RECENT0, CMD_RECENT_LAST = CMD_RECENT0 + 9,     /* File > Open Recent */
     CMD_COUNT
 };
 #define CMD_ADJ2_FIRST CMD_ADJ_EXPOSURE    /* neue Korrekturen (Bild-Menue) */
